@@ -739,18 +739,34 @@ def ucb_score(graph, rec: dict, ucb_c: float = UCB_C) -> float:
 
 
 def ucb_reorder(graph, ucb_c: float = UCB_C) -> list[dict]:
-    """Order the pending queue by PUCT score (the mcts selection rule).
+    """Order the pending queue by PUCT score (the mcts selection rule), with
+    the OPENING BAND pinned ahead of it.
 
-    Returns the scored queue snapshot (for audit/return payloads). Untried
-    directions compete through their prior term only; tried ones add their
-    mean reward, and the log-growth exploration term re-arms under-visited
-    directions as the parent accumulates fits — the canonical UCT balance.
+    Round-0 skeleton alternates (``opening_alternate`` flag) execute FIRST,
+    in their mechanical rank order (pred_bic ascending, i.e. the -2/-1/0
+    encoding), before any later-generated candidate competes through PUCT —
+    the multi-direction opening (regime ladder) is fully explored before
+    the search deepens. Without the pin, normal-round candidates
+    (pred_bic = -prior, same numeric range) would interleave with the band
+    and PUCT could bury the untried skeletons behind high-reward
+    directions (KILOGAS_4 rerun finding).
+
+    Returns the scored queue snapshot (for audit/return payloads; pinned
+    entries carry ``"pinned": true``). Untried directions compete through
+    their prior term only; tried ones add their mean reward, and the
+    log-growth exploration term re-arms under-visited directions as the
+    parent accumulates fits — the canonical UCT balance.
     """
     pending = graph.g.graph.get("pending", {})
     queue = [a for a in graph.g.graph.get("queue", [])
              if a in pending and pending[a].get("status") == "pending"]
+    opening = [a for a in queue
+               if (pending[a].get("code_flags") or {}).get("opening_alternate")]
+    in_band = set(opening)
+    rest = [a for a in queue if a not in in_band]
+
     scored = []
-    for aid in queue:
+    for aid in rest:
         rec = pending[aid]
         score = ucb_score(graph, rec, ucb_c=ucb_c)
         scored.append({"action_id": aid, "ucb": round(score, 4),
@@ -758,8 +774,20 @@ def ucb_reorder(graph, ucb_c: float = UCB_C) -> list[dict]:
                        "n_sa": int((graph.mcts_stats().get(_stats_key(rec))
                                     or {}).get("visits", 0))})
     scored.sort(key=lambda d: (-d["ucb"], -(d["prior"] or 0.0), d["action_id"]))
-    graph.g.graph["queue"] = [d["action_id"] for d in scored]
-    return scored
+
+    def _pred(aid):
+        pred = pending[aid].get("pred_bic")
+        return float(pred) if pred is not None else 0.0
+
+    opening.sort(key=_pred)
+    pinned = [{"action_id": aid, "pinned": True,
+               "ucb": round(ucb_score(graph, pending[aid], ucb_c=ucb_c), 4),
+               "prior": round(_prior_of(pending[aid]), 3),
+               "n_sa": int((graph.mcts_stats().get(_stats_key(pending[aid]))
+                            or {}).get("visits", 0))}
+              for aid in opening]
+    graph.g.graph["queue"] = opening + [d["action_id"] for d in scored]
+    return pinned + scored
 
 
 # --------------------------------------------------------- backprop helpers

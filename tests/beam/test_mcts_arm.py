@@ -476,3 +476,41 @@ def test_mcts_round_mb_backprop_after_executed_fit(tmp_path, test_data_dir):
     # HARD-FAIL -> the mech verdict discounts the reward to ~0 despite the
     # BIC improvement (verdict shaping in action)
     assert out["backprop"]["reward"] == pytest.approx(0.0)
+
+
+def test_mcts_opening_band_executes_before_puct_frontier(tmp_path,
+                                                         test_data_dir):
+    """PUCT may not bury the untried opening skeletons: the band stays at
+    the queue head in mechanical rank order until it drains, then PUCT
+    rules again (KILOGAS_4 rerun: -prior normal candidates interleaved
+    with the 0.0-encoded alternate and jumped ahead of it)."""
+    from beam.mcts import ucb_reorder
+
+    g, label, _ = _single_galfit_graph(tmp_path, test_data_dir)
+    prims = [{"op": "tune", "tune": {"structure_name": "disk",
+                                     "param": "pa_deg", "value": 10.0}}]
+    g.add_pending({"action_id": "alt2", "pred_bic": 0.0, "prior": 0.6,
+                   "code_flags": {"opening_alternate": True},
+                   "expected_behavior_tag": "alt2", "primitives": prims},
+                  "s", label)
+    g.add_pending({"action_id": "alt1", "pred_bic": -1.0, "prior": 0.6,
+                   "code_flags": {"opening_alternate": True},
+                   "expected_behavior_tag": "alt1", "primitives": prims},
+                  "s", label)
+    # a high-prior NORMAL candidate whose -prior pred_bic (-0.9) would
+    # numerically interleave with the band (before alt2's 0.0)
+    g.add_pending({"action_id": "normal", "pred_bic": -0.9, "prior": 0.9,
+                   "expected_behavior_tag": "normal", "primitives": prims},
+                  "s", label)
+    scored = ucb_reorder(g)
+    assert [d["action_id"] for d in scored] == ["alt1", "alt2", "normal"]
+    assert scored[0].get("pinned") and scored[1].get("pinned")
+    assert not scored[2].get("pinned")
+
+    # the band drains -> PUCT rules the frontier again
+    for aid in ("alt1", "alt2"):
+        g.g.graph["pending"][aid]["status"] = "discarded"
+    g.g.graph["queue"] = ["normal"]
+    scored2 = ucb_reorder(g)
+    assert scored2[0]["action_id"] == "normal"
+    assert not scored2[0].get("pinned")

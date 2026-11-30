@@ -328,3 +328,28 @@ def test_mark_failed_mb_tune_crash_kind(mini_graph):
                              "primitives": [mb_tune]}, "s", label)
     graph.mark_failed(aid, "GALFITS crash: singular matrix")
     assert "tune:bar.re_px" in graph.crash_kinds()
+
+
+# ------------------------------------- 10. opening band: structural precedence
+def test_opening_band_pins_alternates_ahead_of_better_pred(mini_graph):
+    """Round-0 skeleton alternates execute FIRST, in mechanical rank order,
+    even when a later-generated candidate declares a BETTER pred_bic — the
+    multi-direction opening is a structural guarantee, not a numeric-scale
+    accident (KILOGAS_4 rerun finding)."""
+    from beam.enqueue import _order_queue
+
+    graph, label = mini_graph
+    graph.add_pending({"action_id": "normal", "pred_bic": -50.0,
+                       "expected_behavior_tag": "normal",
+                       "primitives": _tune_pa(70.0)}, "s", label)
+    graph.add_pending({"action_id": "alt2", "pred_bic": 0.0,
+                       "code_flags": {"opening_alternate": True},
+                       "expected_behavior_tag": "alt2",
+                       "primitives": _tune_pa(10.0)}, "s", label)
+    graph.add_pending({"action_id": "alt1", "pred_bic": -1.0,
+                       "code_flags": {"opening_alternate": True},
+                       "expected_behavior_tag": "alt1",
+                       "primitives": _tune_pa(-70.0)}, "s", label)
+    _order_queue(graph)
+    # the band leads in its own rank order; the -50 normal waits behind it
+    assert graph.pending_queue() == ["alt1", "alt2", "normal"]

@@ -565,13 +565,21 @@ def _order_queue(graph) -> None:
 
     Python's stable sort keeps insertion order on ties (the batch order the
     surveyor emitted). Code flags do NOT reorder (they only shield from
-    truncation/preemption).
+    truncation/preemption) — with ONE structural exception: the OPENING
+    BAND. Round-0 skeleton alternates (``opening_alternate`` flag) are
+    pinned at the queue head, in their mechanical rank order (the negative
+    i-(K-1) encoding), ahead of every later-generated candidate — the
+    multi-direction opening (regime ladder) must be fully explored before
+    the beam deepens on any single branch. The negative encoding already
+    places them ahead of realistic BIC estimates by numeric scale; the pin
+    makes the guarantee structural (independent of the mcts -prior
+    encoding, which lives in the same numeric range).
 
     mcts generator: the queue is the PUCT frontier — ordering switches to
     the UCB selection rule (beam.mcts.ucb_reorder) computed from
-    per-direction visit/reward statistics; the legality gates and
-    truncation above are unchanged, so both generators share one frontier
-    contract.
+    per-direction visit/reward statistics, with the same opening band
+    pinned ahead of it; the legality gates and truncation above are
+    unchanged, so both generators share one frontier contract.
     """
     if graph.candidate_generator == "mcts":
         from beam.mcts import ucb_reorder
@@ -586,4 +594,12 @@ def _order_queue(graph) -> None:
         pred = pending[aid].get("pred_bic")
         return float(pred) if pred is not None else 0.0
 
-    graph.g.graph["queue"] = sorted(queue, key=order)
+    opening = [a for a in queue
+               if (pending[a].get("code_flags") or {}).get("opening_alternate")]
+    if opening:
+        in_band = set(opening)
+        rest = [a for a in queue if a not in in_band]
+        queue = sorted(opening, key=order) + sorted(rest, key=order)
+    else:
+        queue = sorted(queue, key=order)
+    graph.g.graph["queue"] = queue

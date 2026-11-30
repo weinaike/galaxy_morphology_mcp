@@ -99,6 +99,32 @@ def test_registration_includes_export_note_and_prompts():
             assert "workflow_galfit" in pnames
             assert "workflow_galfit_s1" in pnames
             assert "workflow_galfit_v2" not in pnames  # retired (merged into v1)
+            # the workflow prompts expose the run-configuration knobs as
+            # structured arguments (generator / budget / early-stop)
+            for pname in ("workflow_galfit", "workflow_galfits"):
+                wf = next(p for p in prompts_list if p.name == pname)
+                anames = {a.name for a in (wf.arguments or [])}
+                assert {"argument", "candidate_generator", "n_max",
+                        "stagnation_max"} <= anames, (pname, anames)
         finally:
             if "src" in sys.path:
                 sys.path.remove("src")
+
+
+def test_workflow_prompt_renders_run_configuration():
+    """Both workflow templates carry the {argument} placeholder (the mb one
+    historically lacked it — the galaxy path was silently dropped) and the
+    run-configuration block renders the generator/budget knobs."""
+    from prompts import prompts as P
+
+    for md, gal in (("workflow_galfit.md", "GALFIT_DIR"),
+                    ("workflow_galfits.md", "MB_DIR")):
+        assert "{argument}" in P._read_prompt(md), md
+        text = P._read_prompt_and_render(
+            md, argument=gal, candidate_generator="mcts",
+            n_max=30, stagnation_max=30)
+        assert gal in text
+        assert "candidate_generator: `mcts`" in text or \
+            "candidate_generator：`mcts`" in text
+        assert "`30`" in text
+        assert "{argument}" not in text and "{candidate_generator}" not in text

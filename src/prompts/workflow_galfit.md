@@ -115,6 +115,13 @@ Stage 3. Science-goal calibration and report writing
 - Do not parse or transcribe VLM output yourself — `survey_round` + `apply_candidate` own that path end to end.
 
 
+## Run configuration (from the prompt invocation; empty/0 = engine default)
+
+- candidate_generator: `{candidate_generator}` — "vlm" or "mcts" (empty = vlm). Pass VERBATIM to `beam_init(candidate_generator=...)`. Under mcts the loop uses `mcts_round` everywhere `survey_round` is named in this workflow (including the round-0 opening — no image is read); calling `survey_round` there fails with E_GENERATOR by design.
+- n_max: `{n_max}` — fit budget (≈ main-loop iterations; default 7). When > 0, pass `beam_init(n_max=<value>)`.
+- stagnation_max: `{stagnation_max}` — early-stop threshold (default 3). When > 0, pass `beam_init(stagnation_max=<value>)`. A long vlm run (n_max 15/30) usually needs this raised proportionally (e.g. = n_max), or the stagnation stop fires long before the budget; under mcts the stagnation stop is disabled and this is ignored — n_max alone bounds the run.
+
+
 ## Galaxy to analyse
 
 {argument}

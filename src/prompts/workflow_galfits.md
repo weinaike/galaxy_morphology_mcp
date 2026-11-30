@@ -106,3 +106,13 @@ mb 的 F1 形态是**主 disk 的 `Pa2` 类型切换 `sersic → sersic_f`（m=1
 - `--readsummary` 禁用（只解析自由参数段）；热启动由转录层从 gssummary 全段回填。
 - lyric 五元组永不允许 min==max（非退化区间写法，`check_lyric_file` 强制）。
 - 图像/PSF/掩膜文件须在星系主目录（旧绝对路径按 basename 回落）。
+
+## 运行配置（prompt 调用参数；空/0 = 引擎默认）
+
+- candidate_generator：`{candidate_generator}` —— "vlm" 或 "mcts"（空 = vlm）。**原样**传给 `beam_init(candidate_generator=...)`。mcts 下本流程中所有 `survey_round` 一律换成 `mcts_round`（**含开局**——不读任何图像）；此时调 survey_round 会按设计以 E_GENERATOR 拒绝。
+- n_max：`{n_max}` —— 拟合预算（≈ 主循环轮数；默认 7）。> 0 时传 `beam_init(n_max=<值>)`。
+- stagnation_max：`{stagnation_max}` —— 提前停止阈值（默认 3）。> 0 时传 `beam_init(stagnation_max=<值>)`。vlm 生成器下加大轮数（15/30）通常需同步调大（如 = n_max），否则停滞停止会远早于预算触发；mcts 下停滞停止已禁用（忽略此值），n_max 单独决定轮数。
+
+## 待分析星系
+
+{argument}

@@ -48,17 +48,22 @@ def _single_galfit_graph(tmp_path, test_data_dir, generator="mcts",
 def _mb_mcts_graph(tmp_path, test_data_dir, recorded=True):
     gdir = tmp_path / "MCTS_MB"
     gdir.mkdir()
-    shutil.copy(test_data_dir / "mb" / "mb_root.lyric", gdir / "obj.lyric")
+    # copy the mb fixtures INTO the tmp galaxy dir so the mcts audit archive
+    # (written next to the state's artifacts) never pollutes tests/test_data
+    mb = test_data_dir / "mb"
+    shutil.copy(mb / "mb_root.lyric", gdir / "obj.lyric")
+    for name in ("mb_iter3.lyric", "mb_iter3.gssummary",
+                 "mb_iter3_component_attributes.txt"):
+        shutil.copy(mb / name, gdir / name)
     graph = BeamGraph.init(str(gdir), str(gdir / "obj.lyric"),
                            stage1={"morphology": "edge-on disk"},
                            candidate_generator="mcts", mode="galfits")
     graph.g.graph["meta"]["bands"] = BM
     if recorded:
         graph.record_fit({
-            "input_param_file": str(test_data_dir / "mb" / "mb_iter3.lyric"),
-            "output_param_file": str(test_data_dir / "mb" / "mb_iter3.gssummary"),
-            "image_file": str(test_data_dir / "mb" /
-                              "mb_iter3_component_attributes.txt"),
+            "input_param_file": str(gdir / "mb_iter3.lyric"),
+            "output_param_file": str(gdir / "mb_iter3.gssummary"),
+            "image_file": str(gdir / "mb_iter3_component_attributes.txt"),
             "fit_statistics": {"bic": 546297.625, "reduced_chisq": 0.5885},
         })
     return graph, str(gdir)

@@ -563,7 +563,18 @@ def _order_queue(graph) -> None:
     Python's stable sort keeps insertion order on ties (the batch order the
     surveyor emitted). Code flags do NOT reorder (they only shield from
     truncation/preemption).
+
+    mcts generator: the queue is the PUCT frontier — ordering switches to
+    the UCB selection rule (beam.mcts.ucb_reorder) computed from
+    per-direction visit/reward statistics; the legality gates and
+    truncation above are unchanged, so both generators share one frontier
+    contract.
     """
+    if graph.candidate_generator == "mcts":
+        from beam.mcts import ucb_reorder
+
+        ucb_reorder(graph)
+        return
     pending = graph.g.graph.get("pending", {})
     queue = [a for a in graph.g.graph.get("queue", []) if a in pending
              and pending[a].get("status") == "pending"]

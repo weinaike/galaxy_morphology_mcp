@@ -103,6 +103,14 @@ class BeamGraph:
     def mode(self) -> str:
         return (self.g.graph.get("meta", {}).get("mode") or "galfit").lower()
 
+    @property
+    def candidate_generator(self) -> str:
+        """Who authors candidates: 'vlm' (survey_round) or 'mcts'
+        (mcts_round — the token-saving scripted enumerator + PUCT arm).
+        Graphs predating the field load as vlm."""
+        return (self.g.graph.get("meta", {})
+                .get("candidate_generator") or "vlm").lower()
+
     def backend(self):
         """The format backend module for this graph's mode (lazy import)."""
         return _backend_for(self.mode)
@@ -115,14 +123,20 @@ class BeamGraph:
              temporary_constraints: list[dict] | None = None,
              beam_width: int | None = None, n_max: int | None = None,
              stagnation_max: int | None = None,
+             candidate_generator: str = "vlm",
              mode: str = "galfit") -> "BeamGraph":
         backend = _backend_for(mode)
+        generator = (candidate_generator or "vlm").strip().lower()
+        if generator not in ("vlm", "mcts"):
+            raise ValueError(
+                f"candidate_generator must be 'vlm' or 'mcts', got {candidate_generator!r}")
         g = nx.DiGraph()
         g.graph["schema_version"] = SCHEMA_VERSION
         g.graph["meta"] = {
             "galaxy_dir": os.path.abspath(galaxy_dir),
             "created_at": _now(),
             "mode": backend.MODE,
+            "candidate_generator": generator,
             "psf_fwhm_px": psf_fwhm_px,
             "a_psf_px2": a_psf_px2,
             "q_iso_outer": q_iso_outer,
@@ -301,6 +315,9 @@ class BeamGraph:
             "source_session": source_session,
             "source_round": parent_label,
             "pred_bic": float(candidate.get("pred_bic", 0.0) or 0.0),
+            # mcts-generator statistics identity ("<combo>|<primitive_kinds>"
+            # per parent; see mcts_stats) — inert under the vlm generator
+            "combo_key": candidate.get("combo_key", ""),
             "code_flags": candidate.get("code_flags", {}),
             "status": "pending",
             "discard_reason": None,
@@ -1325,6 +1342,50 @@ class BeamGraph:
         if discharged:
             self.commit()
 
+    # --------------------------------------------------- mcts generator stats
+    def mcts_stats(self) -> dict:
+        """Per-direction visit/reward statistics of the mcts candidate
+        generator (inert under the vlm generator).
+
+        Keyed ``"<parent>|<combo>|<primitive_kinds>"`` -> {"visits",
+        "total_reward"}; Q(s,a) = total_reward / visits. Shared by the PUCT
+        selection rule (beam.mcts.ucb_reorder) and the reward backprop.
+        """
+        return self.g.graph.setdefault("mcts_stats", {})
+
+    def mcts_state_visits(self, label: str) -> int:
+        """N(s) = 1 + executed children of state ``label`` (PUCT denominator)."""
+        if label not in self.g.nodes:
+            return 1
+        return 1 + sum(1 for _u, v in self.g.out_edges(label)
+                       if self.g.nodes[v].get("global_iter_id", 0) > 0)
+
+    def state_direction_key(self, label: str) -> tuple[str, str] | None:
+        """(parent_label, direction key) of the executed action that produced
+        ``label`` — the statistics identity of the mcts generator. None for
+        the deterministic first fit (no pending record)."""
+        state = self.state(label)
+        parent = state.get("parent")
+        action_id = state.get("action_in") or ""
+        if not parent or not action_id:
+            return None
+        rec = self.g.graph.get("pending", {}).get(action_id)
+        if rec is None:
+            return None
+        combo = rec.get("combo_key") or state.get("combo_key") or "?"
+        from beam.enqueue import _primitive_kinds
+
+        return parent, f"{combo}|{_primitive_kinds(rec.get('primitives', []))}"
+
+    def mcts_update_stats(self, parent: str, direction_key: str,
+                          reward: float) -> dict:
+        """Backprop one shaped reward onto the (parent, direction) statistic."""
+        rec = self.mcts_stats().setdefault(f"{parent}|{direction_key}",
+                                           {"visits": 0, "total_reward": 0.0})
+        rec["visits"] = int(rec.get("visits", 0)) + 1
+        rec["total_reward"] = float(rec.get("total_reward", 0.0)) + float(reward)
+        return dict(rec)
+
     def _inventory_disk_re(self, label: str) -> float | None:
         """Effective Re (px) of the disk/edgedisk slot in a state's fitted
         inventory, for floor_disk_re growth-vs-shrink direction checks.
@@ -1372,7 +1433,13 @@ class BeamGraph:
             conditions.append("queue_empty")
         if self.n_total() >= n_max_effective:
             conditions.append("budget_exhausted")
-        if int(self.counters().get("stagnation", 0)) >= int(meta.get("stagnation_max", STAGNATION_MAX)):
+        # mcts generator: exploration is governed by the PUCT term — a streak
+        # of non-improving expansions is the search doing its job, not a stuck
+        # beam, so the stagnation stop does not apply there (budget and the
+        # empty frontier remain).
+        if self.candidate_generator != "mcts" and \
+                int(self.counters().get("stagnation", 0)) >= \
+                int(meta.get("stagnation_max", STAGNATION_MAX)):
             conditions.append("stagnation")
         blockers = self.never_executed_precheck()
         floors = self.floor_blockers()
@@ -1416,7 +1483,8 @@ class BeamGraph:
         meta = self.g.graph.get("meta", {})
         return {
             "config": {k: meta.get(k) for k in
-                       ("W", "N_max", "stagnation_max", "class_caps")},
+                       ("W", "N_max", "stagnation_max", "class_caps",
+                        "candidate_generator")},
             "best_state": best,
             "best_metrics": self.state(best).get("metrics", {}) if best else None,
             "best_combo": self.state(best).get("combo_key") if best else None,
@@ -1430,6 +1498,7 @@ class BeamGraph:
                 if aid in self.g.graph.get("pending", {})
             ],
             "combo_counts": self.combo_counts(),
+            "mcts_stats": dict(self.g.graph.get("mcts_stats", {})),
             "never_executed": self.never_executed_precheck(),
             "refuted": self.g.graph.get("refuted_hypotheses", []),
             "traversal": self.traversal(),

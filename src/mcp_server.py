@@ -43,6 +43,7 @@ from beam.tools import (
     beam_set_constraint,
     beam_status,
     survey_round,
+    mcts_round,
 )
 from starlette.responses import Response, JSONResponse
 from dotenv import load_dotenv
@@ -90,8 +91,10 @@ def _register_tools_and_prompts():
     # fitter is available. (2026-11-03 real-data fix: they used to live in
     # the GALFIT_BIN block, so GALFITS_BIN-only sessions had no beam tools.)
     # Retired alongside: generate_beam_actions,
-    # detect_galfits_bar_lopsidedness and generate_galfit_beam_actions
-    # (candidates now come solely from survey_round's VLM).
+    # detect_galfits_bar_lopsidedness and generate_galfit_beam_actions.
+    # Candidate generators: survey_round (vlm, default) or mcts_round
+    # (token-free scripted enumerator + PUCT) — selected per run at
+    # beam_init(candidate_generator=...) and enforced by both entry points.
     if has_galfit or has_galfits:
         app.add_tool(beam_init)
         app.add_tool(beam_record_fit)
@@ -100,6 +103,7 @@ def _register_tools_and_prompts():
         app.add_tool(beam_enqueue_f1)
         app.add_tool(beam_status)
         app.add_tool(survey_round)
+        app.add_tool(mcts_round)
         app.add_tool(apply_candidate)
         app.add_tool(beam_export_note)
         app.add_tool(beam_grant_repair_budget)

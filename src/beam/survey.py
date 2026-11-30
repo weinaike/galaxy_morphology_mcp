@@ -260,6 +260,13 @@ def survey_round(
     except Exception as e:
         return {"status": "failure", "error": f"cannot load beam graph: {e}"}
 
+    if graph.candidate_generator == "mcts":
+        return {"status": "failure",
+                "error": "E_GENERATOR: this run's candidate generator is 'mcts' "
+                         "(beam_init candidate_generator=\"mcts\") — the VLM "
+                         "surveyor is disabled to save tokens; drive the loop "
+                         "with mcts_round instead of survey_round"}
+
     label = state_label or graph.latest_state()
     if not label or label not in graph.g.nodes:
         return {"status": "failure", "error": f"state '{label}' not found in the graph"}

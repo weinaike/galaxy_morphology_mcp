@@ -228,6 +228,15 @@ def beam_init(
     n_max: Annotated[int, "Fit budget N_max; 0 = default 7 (+1 reserved F1 arbitration "
                           "fit on the best state, counted outside N_max)"] = 0,
     stagnation_max: Annotated[int, "Stagnation stop threshold; 0 = default 3"] = 0,
+    candidate_generator: Annotated[str, "Who authors the candidates every round: "
+                                       "'vlm' (default — survey_round reads the "
+                                       "comparison image and proposes candidates; "
+                                       "costs VLM tokens) or 'mcts' (token-free: a "
+                                       "deterministic scripted macro-action enumerator "
+                                       "+ PUCT selection over per-direction reward "
+                                       "statistics, no image is ever read; the loop "
+                                       "then uses mcts_round instead of survey_round. "
+                                       "Both modes (galfit/galfits) support it)"] = "vlm",
     mode: Annotated[str, "Format mode of this run: 'galfit' (single-band "
                          "feedme; default) or 'galfits' (multi-band .lyric "
                          "— root_feedme then points at the root lyric)"] = "galfit",
@@ -240,8 +249,9 @@ def beam_init(
     and the outer-isophote axis ratio q_iso once (anchors the physicality
     onion flat-disk skip — see measure_outer_iso_q), and persists the graph
     atomically. Stage-1 conclusions are stored for the per-round digest
-    generation. Beam parameters (W / N_max / stagnation_max) are written to
-    graph meta — the single source of truth every later call reads.
+    generation. Beam parameters (W / N_max / stagnation_max /
+    candidate_generator) are written to graph meta — the single source of
+    truth every later call reads, so the generator cannot drift mid-run.
     """
     try:
         from beam.graph import BeamGraph
@@ -319,6 +329,7 @@ def beam_init(
             beam_width=beam_width or None,
             n_max=n_max or None,
             stagnation_max=stagnation_max or None,
+            candidate_generator=candidate_generator,
             mode=mode,
         )
         meta = graph.g.graph["meta"]
@@ -334,10 +345,19 @@ def beam_init(
             "q_iso_outer": q_iso_outer,
             "q_iso_sma_outer": q_iso_res.get("sma_outer"),
             "config": {k: meta.get(k) for k in
-                       ("W", "N_max", "stagnation_max", "class_caps")},
+                       ("W", "N_max", "stagnation_max", "class_caps",
+                        "candidate_generator")},
             "warnings": warnings,
-            "message": "beam graph initialised; run the first fit (run_galfit on the root "
-                       "feedme) and register it with beam_record_fit (action_id empty)",
+            "message": ("beam graph initialised (candidate_generator=mcts); run "
+                        "mcts_round(galaxy_dir, state_label='A.0') next — it "
+                        "authors the ranked opening skeletons WITHOUT an image "
+                        "(token-free); then apply_candidate(next_candidate) -> "
+                        "run_galfit -> beam_record_fit -> mcts_round for every "
+                        "later round"
+                        if (candidate_generator or "vlm").lower() == "mcts" else
+                        "beam graph initialised; run the round-0 opening survey "
+                        "next (render_original, then survey_round(state_label="
+                        "'A.0', opening_image=<rendered PNG>))"),
         }
     except Exception as e:
         return {"status": "failure", "error": str(e)}
@@ -1062,6 +1082,38 @@ def survey_round(
             max_retries=max_retries,
             opening_image=opening_image,
         )
+    except Exception as e:
+        return {"status": "failure", "error": str(e)}
+
+
+def mcts_round(
+    galaxy_dir: Annotated[str, "Absolute path of the galaxy home directory"],
+    state_label: Annotated[str, "Round label to expand (e.g. 'A.2'); empty = the "
+                                "most recently executed state. The round-0 "
+                                "opening is state_label='A.0' (the unfitted "
+                                "root): the scripted skeletons are authored "
+                                "without any image"] = "",
+    ucb_c: Annotated[float, "PUCT exploration constant (default 1.41 = sqrt(2))"] = 0.0,
+) -> dict[str, Any]:
+    """One MCTS round for runs initialised with candidate_generator="mcts" (no VLM).
+
+    Round-0 opening (state_label='A.0'): authors 1-3 ranked skeleton
+    candidates with the deterministic template set (no image read —
+    token-free). Later rounds (after beam_record_fit): backprops the
+    executed edge's shaped reward (BIC improvement shaped by the mech
+    verdict) onto the per-direction statistics, seeds crash penalties,
+    expands the state through the scripted macro-action enumerator
+    (candidates validated and enqueued through the SAME legality gates as
+    the surveyor — schema, solution-space rules, floors, class caps, cells,
+    R1/R2 dedup), and re-orders the frontier by the PUCT rule
+    Q(s,a) + c*P(s,a)*sqrt(ln(N(s)+1)/(1+n(s,a))). Works for both format
+    modes (galfit / galfits).
+    """
+    try:
+        from beam.mcts import mcts_round as _mcts_round
+
+        return _mcts_round(galaxy_dir, state_label=state_label,
+                           ucb_c=ucb_c or None)
     except Exception as e:
         return {"status": "failure", "error": str(e)}
 

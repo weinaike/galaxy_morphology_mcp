@@ -315,6 +315,9 @@ class BeamGraph:
             "source_session": source_session,
             "source_round": parent_label,
             "pred_bic": float(candidate.get("pred_bic", 0.0) or 0.0),
+            # mcts PUCT prior P(s,a) (None under the vlm generator; the
+            # queue machinery ignores it there)
+            "prior": candidate.get("prior"),
             # mcts-generator statistics identity ("<combo>|<primitive_kinds>"
             # per parent; see mcts_stats) — inert under the vlm generator
             "combo_key": candidate.get("combo_key", ""),

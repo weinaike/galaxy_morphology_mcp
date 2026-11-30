@@ -244,8 +244,13 @@ def _enumerate_galfit(graph, state_label: str, is_opening: bool) -> list:
     raw: list[tuple[str, float, list[dict], str]] = []   # (tag, sigma, prims, motivation)
 
     if is_opening:
-        # round-0: whole-luminous-model skeletons (root A.0 unfitted) —
-        # singlesersic-alone is skipped (the root already IS that model)
+        # round-0: whole-luminous-model skeletons (root A.0 unfitted) — the
+        # perception-free regime ladder: singlesersic baseline (elliptical /
+        # concentrated-single hypothesis — the root itself when the input is
+        # a lone sersic, so the first fit IS the baseline measurement),
+        # the standard two-component split, and the full disk+bulge+bar
+        # ladder. The disk+bar (bulge-less) jump is deliberately absent
+        # (KILOGAS_73: the skip-a-rung decomposition burned its fit).
         disk_c = _skel_galfit("disk", m0 + 0.4, re_s, _q_of(anchor) or 0.6,
                               pa_a, cx, cy)
         bulge_c = _skel_galfit("bulge", m0 + 1.0, max(1.0, re_s / 4.0),
@@ -254,6 +259,8 @@ def _enumerate_galfit(graph, state_label: str, is_opening: bool) -> list:
                              _clamp(re_s * 0.35, re_floor() + 0.1, re_s * 0.9),
                              0.35, bar_pa_hint if bar_pa_hint is not None else pa_a,
                              cx, cy)
+        single_c = _skel_galfit("singlesersic", m0, re_s,
+                                _q_of(anchor) or 0.6, pa_a, cx, cy)
         raw.append(("mcts_skel_disk_bulge", 0.7,
                     [{"op": "skeleton", "skeleton": {"components": [disk_c, bulge_c]}}],
                     "Scripted opening: disk + compact bulge (flux split ~4:6, "
@@ -262,9 +269,11 @@ def _enumerate_galfit(graph, state_label: str, is_opening: bool) -> list:
                     [{"op": "skeleton", "skeleton": {"components": [disk_c, bulge_c, bar_c]}}],
                     "Scripted opening: disk + bulge + bar (bar Re between "
                     "bulge and disk, PA from the Stage-1 hint when present)."))
-        raw.append(("mcts_skel_disk_bar", 0.5,
-                    [{"op": "skeleton", "skeleton": {"components": [disk_c, bar_c]}}],
-                    "Scripted opening: disk + bar (the bar-first alternative)."))
+        raw.append(("mcts_skel_singlesersic", 0.6,
+                    [{"op": "skeleton", "skeleton": {"components": [single_c]}}],
+                    "Scripted opening baseline: the single-Sersic model "
+                    "(elliptical / concentrated-single hypothesis; the "
+                    "cheapest regime check)."))
     elif parent_is_single:
         convert = {"op": "convert", "convert": {"from_name": "singlesersic",
                                                 "to_name": "disk",
@@ -401,7 +410,9 @@ def _enumerate_galfit(graph, state_label: str, is_opening: bool) -> list:
             expected_C_prime="{" + "; ".join(names_hypo) + "}",
             novelty_claim="scripted mcts direction",
             expected_behavior_tag=tag,
-            pred_bic=-sigma,          # PUCT prior; queue runs ascending
+            pred_bic=-sigma,          # queue runs ascending (array order)
+            prior=sigma,              # PUCT P(s,a) — survives the round-0
+                                      # pred_bic normalisation
         ))
     return candidates
 
@@ -461,8 +472,9 @@ def _enumerate_mb(graph, state_label: str, is_opening: bool) -> list:
     raw: list[tuple[str, float, list[dict], str]] = []
 
     if is_opening:
-        # whole-luminous-model skeletons; singlesersic-alone is the root
-        # itself -> skipped. n is code-mandated (disk 1, bar 0.5, bulge free).
+        # whole-luminous-model skeletons — the perception-free regime ladder
+        # (singlesersic baseline / disk+bulge / disk+bulge+bar), mirroring
+        # the galfit opening. n is code-mandated (disk 1, bar 0.5, bulge free).
         def skel_mb(name: str, re_arcsec: float, q: float, pa: float) -> dict:
             entry = {"structure_name": name,
                      "re_px": px(max(re_arcsec, 0.05)), "q": q,
@@ -472,6 +484,7 @@ def _enumerate_mb(graph, state_label: str, is_opening: bool) -> list:
                 entry["panel_band"] = ref_band
             return entry
 
+        s = skel_mb("singlesersic", re_arc, q_a, pa_a)
         d = skel_mb("disk", re_arc, q_a, pa_a)
         b = skel_mb("bulge", re_arc / 4.0, 0.85, pa_a)
         b["n"] = 4
@@ -483,6 +496,10 @@ def _enumerate_mb(graph, state_label: str, is_opening: bool) -> list:
         raw.append(("mcts_skel_disk_bulge_bar", 0.6,
                     [{"op": "skeleton", "components": [d, b, r]}],
                     "Scripted opening: disk + bulge + bar."))
+        raw.append(("mcts_skel_singlesersic", 0.6,
+                    [{"op": "skeleton", "components": [s]}],
+                    "Scripted opening baseline: the single-Sersic model "
+                    "(elliptical / concentrated-single hypothesis)."))
     elif parent_is_single:
         # the singlesersic -> multi transition is implicit on the first
         # central add (no convert primitive in the mb contract)
@@ -585,6 +602,7 @@ def _enumerate_mb(graph, state_label: str, is_opening: bool) -> list:
             novelty_claim="scripted mcts direction",
             expected_behavior_tag=tag,
             pred_bic=-sigma,
+            prior=sigma,      # survives the round-0 pred_bic normalisation
         ))
     return candidates
 
@@ -602,7 +620,7 @@ def enumerate_candidates(graph, state_label: str, is_opening: bool) -> list:
     depth = int(state.get("depth", 1))
     if graph.mode == "galfits":
         candidates = _enumerate_mb(graph, state_label, is_opening)
-        max_count = 2 if (is_opening or depth <= 1) else 4
+        max_count = 3 if (is_opening or depth <= 1) else 4
     else:
         from beam.candidate_schema import DEPTH_COUNTS
 
@@ -686,8 +704,16 @@ def _combo_guard(graph, candidates: list, state_label: str) -> None:
 
 # ------------------------------------------------------------------ selection
 def _prior_of(rec: dict) -> float:
-    """P(s,a): the scripted prior. The enumerator emits pred_bic = -sigma,
-    so the prior is -pred_bic (clamped into [0, 1])."""
+    """P(s,a): the scripted prior. Carried explicitly on the pending record
+    (``prior``) because the round-0 skeleton batch normalises pred_bic by
+    array order, which would otherwise destroy it; the -pred_bic fallback
+    covers records predating the field (and F1's 0.0 -> 0)."""
+    prior = rec.get("prior")
+    if prior is not None:
+        try:
+            return _clamp(float(prior), 0.0, 1.0)
+        except (TypeError, ValueError):
+            pass
     try:
         return _clamp(-float(rec.get("pred_bic") or 0.0), 0.0, 1.0)
     except (TypeError, ValueError):

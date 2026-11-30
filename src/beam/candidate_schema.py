@@ -164,6 +164,11 @@ class Candidate(BaseModel):
     novelty_claim: str = ""
     expected_behavior_tag: str
     pred_bic: float                             # predicted attainable BIC_eff (queue = ascending)
+    # mcts-generator PUCT prior P(s,a) in [0, 1] — carried separately from
+    # pred_bic because the round-0 skeleton batch NORMALISES pred_bic by
+    # array order, which would otherwise destroy the prior. The vlm arm
+    # never sets it (the queue ignores it).
+    prior: float | None = None
 
     def to_plain_primitives(self) -> list[dict]:
         return [p.to_plain() for p in self.primitives]

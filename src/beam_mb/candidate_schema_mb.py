@@ -143,6 +143,8 @@ class MbCandidate(BaseModel):
     novelty_claim: str = ""
     expected_behavior_tag: str
     pred_bic: float
+    # mcts-generator PUCT prior (see beam.candidate_schema.Candidate.prior)
+    prior: Optional[float] = None
 
     def to_plain_primitives(self) -> list[dict]:
         out = []
@@ -482,10 +484,12 @@ def validate_mb_survey(resp: MbSurveyResponse, graph,
     if dup_tags:
         report.add("E_TAG_DUPLICATE",
                    f"duplicate expected_behavior_tag values: {sorted(dup_tags)}")
-    # depth-based candidate-count discipline (galfit contract: 1-2 opening,
-    # 2-3 at depth 2, 2-4 deeper — enforced leniently via max bound only)
+    # depth-based candidate-count discipline (galfit contract: 1-3 opening /
+    # depth<=1, 2-4 deeper — enforced leniently via max bound only; the
+    # opening raised 2 -> 3 to fit the mcts regime ladder singlesersic /
+    # disk+bulge / disk+bulge+bar alongside the VLM's ranked skeletons)
     depth = int(state.get("depth", 1))
-    max_count = 2 if is_root_opening or depth <= 1 else 4
+    max_count = 3 if (is_root_opening or depth <= 1) else 4
     if len(resp.candidates) > max_count:
         report.add("E_COUNT",
                    f"{len(resp.candidates)} candidates exceed the survey "

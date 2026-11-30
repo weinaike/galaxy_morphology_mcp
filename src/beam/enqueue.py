@@ -441,6 +441,9 @@ def ingest(graph, candidates: list[Candidate], session_id: str, parent_label: st
         pred_bic = float(skel_pred.get(id(cand), cand.pred_bic))
         action_id = graph.add_pending(
             {"action_id": cand.action_id, "pred_bic": pred_bic,
+             # mcts PUCT prior — carried separately so the round-0 skeleton
+             # pred_bic normalisation above cannot destroy it
+             "prior": getattr(cand, "prior", None),
              "expected_behavior_tag": cand.expected_behavior_tag,
              "expected_C_prime": cand.expected_C_prime,
              "novelty_claim": cand.novelty_claim, "primitives": prims,

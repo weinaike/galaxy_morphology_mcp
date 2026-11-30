@@ -115,8 +115,10 @@ def test_galfit_enumerator_singlesersic_bundles_conversion(tmp_path,
 
 def test_galfit_enumerator_opening_skeletons_without_image(tmp_path,
                                                            test_data_dir):
-    """Round-0 on the unfitted root: whole-model skeletons, disk mandate
-    (n=1 FIXED), bulge n free, no image is ever read."""
+    """Round-0 on the unfitted root: the perception-free regime ladder
+    (singlesersic baseline / disk+bulge / disk+bulge+bar — no direction
+    missed), disk mandate (n=1 FIXED), bulge n free, no image is ever read.
+    The disk+bar (bulge-less) jump is deliberately absent (KILOGAS_73)."""
     from beam.mcts import enumerate_candidates
 
     gdir = tmp_path / "MCTS_OPEN"
@@ -126,8 +128,8 @@ def test_galfit_enumerator_opening_skeletons_without_image(tmp_path,
                        stage1={"morphology": "m"}, candidate_generator="mcts")
     cands = enumerate_candidates(g, "A.0", is_opening=True)
     tags = {c.expected_behavior_tag for c in cands}
-    assert tags == {"mcts_skel_disk_bulge", "mcts_skel_disk_bulge_bar",
-                    "mcts_skel_disk_bar"}
+    assert tags == {"mcts_skel_singlesersic", "mcts_skel_disk_bulge",
+                    "mcts_skel_disk_bulge_bar"}
     for c in cands:
         assert len(c.primitives) == 1 and c.primitives[0].op == "skeleton"
         comps = c.primitives[0].skeleton.components
@@ -139,6 +141,9 @@ def test_galfit_enumerator_opening_skeletons_without_image(tmp_path,
                 assert int(comp.get("toggles", {}).get("n", 1)) == 1
             if comp["structure_name"] == "bar":
                 assert comp["n"] == 0.5 and comp.get("toggles", {}).get("n") == 0
+        # every candidate carries its PUCT prior explicitly (decoupled from
+        # pred_bic, which the skeleton-batch normalisation overwrites)
+        assert c.prior is not None and 0.0 < c.prior <= 1.0
     # ranked by prior: array order = confidence (pred_bic ascending)
     preds = [c.pred_bic for c in cands]
     assert preds == sorted(preds) and all(p < 0 for p in preds)
@@ -314,6 +319,9 @@ def test_mcts_round_galfit_end_to_end(tmp_path, test_data_dir, monkeypatch):
     assert len(open_round["enqueued"]) == 3, open_round.get("discarded")
     # the skeleton batch got the mechanical array-order pred_bic encoding
     assert [e["pred_bic"] for e in open_round["enqueued"]] == [-2.0, -1.0, 0.0]
+    # the PUCT priors SURVIVED the normalisation (KILOGAS_4 rerun bug: the
+    # -sigma values used to be overwritten, clamping priors to 1.0/0.0)
+    assert sorted(d["prior"] for d in open_round["queue"]) == [0.6, 0.6, 0.7]
     assert open_round["candidates_file"].endswith(".md")
 
     # apply the top skeleton -> first fit -> record
@@ -382,15 +390,18 @@ def test_beam_init_rejects_unknown_generator(tmp_path, test_data_dir):
 # ----------------------------------------------------------------- mb arm
 def test_mb_enumerator_px_and_band_contract(tmp_path, test_data_dir):
     """The mb enumerator declares px of the reference band (arcsec / pixscale)
-    with panel_band tags; the singlesersic -> multi transition needs NO
-    convert primitive (implicit)."""
+    with panel_band tags; the opening covers the full regime ladder
+    (singlesersic / disk+bulge / disk+bulge+bar — the mb opening cap is 3)."""
     from beam.mcts import enumerate_candidates
 
     g, _ = _mb_mcts_graph(tmp_path, test_data_dir, recorded=False)
     # root A.0: obj0 renamed singlesersic, Re=3.0" -> 3.0/0.262 = 11.45 px
     cands = enumerate_candidates(g, "A.0", is_opening=True)
-    assert cands, "the opening must enumerate at least the disk+bulge skeleton"
+    tags = {c.expected_behavior_tag for c in cands}
+    assert tags == {"mcts_skel_singlesersic", "mcts_skel_disk_bulge",
+                    "mcts_skel_disk_bulge_bar"}
     for c in cands:
+        assert c.prior is not None and 0.0 < c.prior <= 1.0
         for p in c.primitives:
             assert p.op == "skeleton"
             for comp in p.components:
@@ -398,7 +409,7 @@ def test_mb_enumerator_px_and_band_contract(tmp_path, test_data_dir):
     disk = next(comp for c in cands for comp in c.primitives[0].components
                 if comp.structure_name == "disk")
     assert disk.re_px == pytest.approx(round(3.0 / 0.262, 3))
-    # the mb survey-level engine accepts the batch
+    # the mb survey-level engine accepts the 3-skeleton opening batch
     from beam_mb.candidate_schema_mb import (MbSurveyResponse,
                                              validate_mb_survey)
     report = validate_mb_survey(MbSurveyResponse(candidates=cands), g, "A.0")

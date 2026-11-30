@@ -87,7 +87,9 @@ def mb_opening_ref_lines(root_lyric: str) -> str:
 
 MB_OPENING_TURN2 = (
     "## OPENING ROUND (round-0; the parent is the unfitted root A.0)\n"
-    "Return 1-2 RANKED opening skeleton candidates. Each candidate uses "
+    "Return 1-3 RANKED opening skeleton candidates (the perception-free "
+    "regime ladder — singlesersic alone, disk+bulge, disk+bulge+bar — is "
+    "always worth covering; rank by your image-reading confidence). Each candidate uses "
     "EXACTLY ONE primitive: {\"op\": \"skeleton\", \"components\": "
     "[<add-shaped declarations for the WHOLE luminous model>]}. The "
     "alphabet: singlesersic ALONE (elliptical opening, n free) XOR any "

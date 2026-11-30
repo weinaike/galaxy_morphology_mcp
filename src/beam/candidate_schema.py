@@ -220,7 +220,12 @@ SLOTS_MAX_ONE = {"disk", "edgedisk", "bulge", "bar", "lens", "outerdisk", "agn",
 # point-source/contaminant semantics with different parameter signatures
 # (collapsed-core replacement has its own remove+add(agn) channel with the
 # admission rules), singlesersic cannot co-tenant (regime rule)
-RECLASSIFY_TARGETS = {"disk", "bulge", "bar"}   # branch-restricted (no lens/outerdisk/edgedisk)
+RECLASSIFY_TARGETS = {"disk", "bulge", "bar", "singlesersic"}
+# branch-restricted (no lens/outerdisk/edgedisk). "singlesersic" is the
+# multi->single TERMINAL REVERT target: legal only when the landed luminous
+# inventory is exactly {singlesersic} (+agn) — a lone n=1-FIXED disk is the
+# strictly dominated encoding of the single-component regime (n free explores
+# more); checked post-projection in validate_candidate.
 
 # ── Branch solution-space restriction (restrict-disk-bulge-bar-agn) ─────────
 # Dataset-level: the ACTION space is closed to Disk/Bulge/Bar/AGN(+F1 riding
@@ -305,6 +310,7 @@ def validate_candidate(cand: Candidate, parent_inventory: list[dict],
 
     # ---- per-primitive checks
     n_central_adds = 0
+    ss_revert = False   # a reclassify -> singlesersic (multi->single revert)
     for p in prims:
         if p["op"] == "add":
             entry = p
@@ -549,9 +555,11 @@ def validate_candidate(cand: Candidate, parent_inventory: list[dict],
                                         "shaped central slots "
                                         f"{sorted(RECLASSIFY_TARGETS)} (branch-"
                                         "restricted: no lens/outerdisk/edgedisk; "
-                                        "agn/companion/singlesersic are not "
-                                        "reclassify targets)", action_id=aid))
+                                        "agn/companion are not reclassify "
+                                        "targets)", action_id=aid))
                     continue
+                if to == "singlesersic":
+                    ss_revert = True
                 if to in targets_seen:
                     issues.append(Issue("E_RECLASSIFY",
                                         f"reclassify duplicate target '{to}' "
@@ -576,6 +584,22 @@ def validate_candidate(cand: Candidate, parent_inventory: list[dict],
         return issues
 
     names = [c.get("name") for c in hypo]
+
+    # ---- multi->single terminal revert: reclassify -> singlesersic is legal
+    # ONLY when the landed luminous inventory is exactly {singlesersic} (+agn)
+    # — the channel exists so a remove leaving a lone (n=1-FIXED) disk lands
+    # on the singlesersic slot (n FREE) instead, which dominates it
+    if ss_revert:
+        lum = {_slot(str(x)) for x in names
+               if _slot(str(x)) not in ("agn",)}
+        if lum != {"singlesersic"}:
+            issues.append(Issue("E_RECLASSIFY",
+                                "reclassify -> singlesersic is legal only as "
+                                "the multi->single terminal revert: the landed "
+                                "luminous inventory must be exactly "
+                                "{singlesersic} (+agn) — bundle the removal(s) "
+                                "that leave the single component",
+                                action_id=aid))
 
     # ---- multiplicity
     slots: dict[str, int] = {}

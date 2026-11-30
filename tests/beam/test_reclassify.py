@@ -250,3 +250,45 @@ def test_digest_dbic_fact(graph3):
     # parent A.0 exists but carries no BIC -> the n/a line
     desc_root, _ = build_local_state_description(g, label, {})
     assert "dBIC_eff vs parent: n/a" in desc_root
+
+
+# ------------------------------------------- multi->single terminal revert
+def test_reclassify_to_singlesersic_requires_the_lone_landing(graph3):
+    """reclassify -> singlesersic is the multi->single terminal revert: legal
+    ONLY when the landed luminous inventory is exactly {singlesersic} (+agn).
+    A bare map on a multi-component parent (companions left in place) is
+    E_RECLASSIFY; bundled with the removal it passes."""
+    g, label = graph3
+    # a 2-luminous-component parent {disk, bulge} (+agn): the revert is
+    # expressible within the 2-primitive cap (remove + reclassify)
+    g.g.nodes[label]["inventory"] = [
+        {"name": "disk", "type": "sersic", "x": 148.0, "y": 148.0,
+         "mag": 13.0, "re": 20.0, "re_effective": 20.0, "n": 1.0, "q": 0.6,
+         "pa": 20.0, "toggles": {"n": 0}},
+        {"name": "bulge", "type": "sersic", "x": 148.0, "y": 148.0,
+         "mag": 14.0, "re": 4.0, "re_effective": 4.0, "n": 2.0, "q": 0.85,
+         "pa": 20.0, "toggles": {}}]
+    bare = [{"op": "reclassify",
+             "reclassify": {"map": [{"from": "disk", "to": "singlesersic"}]}}]
+    resp, err = parse_survey_response(_resp([_cand(bare, tag="bare_ss")]))
+    assert resp is not None, err
+    rep = validate_survey(resp, g, label)
+    assert any(i.code == "E_RECLASSIFY" and "terminal revert" in i.message
+               for i in rep.errors), [i.message for i in rep.errors]
+
+    bundled = [{"op": "remove", "remove": "bulge"},
+               {"op": "reclassify",
+                "reclassify": {"map": [{"from": "disk", "to": "singlesersic"}]}}]
+    resp2, err2 = parse_survey_response(_resp([_cand(bundled, tag="bundled_ss")]))
+    assert resp2 is not None, err2
+    rep2 = validate_survey(resp2, g, label)
+    assert not any(i.code == "E_RECLASSIFY" for i in rep2.errors), \
+        [i.message for i in rep2.errors]
+    # the landing is the singlesersic slot: n FREE (toggle dropped) in the
+    # transcription-ready projection
+    hypo, _ = apply_primitives_to_inventory(
+        g.state(label)["inventory"],
+        [{"op": "remove", "target": "bulge"},
+         {"op": "reclassify", "reclassify": bundled[1]["reclassify"]}])
+    assert [c["name"] for c in hypo if c["name"] != "agn"] == ["singlesersic"]
+    assert (hypo[0].get("toggles") or {}).get("n", 1) == 1   # n free

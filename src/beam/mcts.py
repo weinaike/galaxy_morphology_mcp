@@ -383,6 +383,37 @@ def _enumerate_galfit(graph, state_label: str, is_opening: bool) -> list:
                         "hold): reclassify the elongated bulge to the bar "
                         "slot; fitted light carried verbatim, the code "
                         "applies the bar n=0.5 mandate."))
+        # Re-chain inversion (KILOGAS_296): a HARD re_chain entry means the
+        # identities are swapped, not the parameters — rank-based identity
+        # reassignment over the PRESENT slot names (name multiset unchanged,
+        # chain re-sorted by Re under the new labels): largest Re -> disk,
+        # next -> bar, smallest -> bulge. The swap_hint is retired; the mech
+        # table entry itself is the trigger.
+        mech = state.get("mech_checks") or []
+        if any(m.get("severity") == "hard" and m.get("check") == "re_chain"
+               for m in mech):
+            chain_rank = {"disk": 3, "edgedisk": 3, "bar": 2, "bulge": 1}
+            centrals = []
+            for c in inv:
+                nm = str(c.get("name") or "").lower()
+                if nm in chain_rank and _re_eff(c) is not None:
+                    centrals.append((nm, _re_eff(c)))
+            if len(centrals) >= 2:
+                by_re = [nm for nm, _r in sorted(centrals, key=lambda t: -t[1])]
+                canonical = sorted({nm for nm, _r in centrals},
+                                   key=lambda s: -chain_rank[s])
+                mapping = {frm: to for frm, to in zip(by_re, canonical)
+                           if frm != to}
+                if mapping:
+                    raw.append(("mcts_reclassify_rechain", 0.85,
+                                [{"op": "reclassify", "reclassify": {
+                                    "map": [{"from": k, "to": v}
+                                            for k, v in mapping.items()]}}],
+                                "Scripted Re-inversion identity repair "
+                                "(mech re_chain hard): the light model is "
+                                "right, the labels are swapped — reclassify "
+                                "re-sorts the chain by fitted Re (largest -> "
+                                "disk); type mandates applied by code."))
         # removals (Occam validation; R2 dedup discards redundant ones)
         for c in inv:
             target = str(c.get("name") or "").lower()
@@ -393,6 +424,21 @@ def _enumerate_galfit(graph, state_label: str, is_opening: bool) -> list:
                                            or "edgedisk" in remaining
                                            or "singlesersic" in remaining):
                 continue   # would land on a diskless multi-component inventory
+            lum_left = [n for n in remaining if n != "agn"]
+            if lum_left == ["disk"]:
+                # multi->single terminal REVERT: a lone (n=1-FIXED) disk is
+                # dominated by the singlesersic slot (n FREE) — bundle the
+                # reclassify so the landed single component explores n
+                raw.append((f"mcts_remove_{target}_to_singlesersic", 0.5,
+                            [{"op": "remove", "remove": target},
+                             {"op": "reclassify", "reclassify": {
+                                 "map": [{"from": "disk",
+                                          "to": "singlesersic"}]}}],
+                            f"Scripted simpler-model hypothesis: remove "
+                            f"{target} and revert the disk to the "
+                            "singlesersic slot (n free — strictly dominates "
+                            "the lone n=1-fixed disk encoding)."))
+                continue
             raw.append((f"mcts_remove_{target}", 0.5,
                         [{"op": "remove", "remove": target}],
                         f"Scripted simpler-model competing hypothesis: remove "
@@ -576,6 +622,35 @@ def _enumerate_mb(graph, state_label: str, is_opening: bool) -> list:
                         "Scripted flat-bulge repair (trigger values hold): "
                         "re-round toward q~0.65 (collapse = a seeding "
                         "problem, not evidence of absence)."))
+        # Re-chain inversion (KILOGAS_296): rank-based identity reassignment
+        # over the PRESENT central slot names — same rule as the galfit
+        # enumerator (largest Re -> disk, next -> bar, smallest -> bulge);
+        # the mb reclassify primitive natively frees n on the singlesersic
+        # slot and applies the type mandates on the others.
+        mech = state.get("mech_checks") or []
+        if any(m.get("severity") == "hard" and m.get("check") == "re_chain"
+               for m in mech):
+            chain_rank = {"disk": 3, "bar": 2, "bulge": 1}
+            centrals = []
+            for c in inv:
+                nm = str(c.get("name") or "").lower()
+                if nm in chain_rank and _re_eff(c) is not None:
+                    centrals.append((nm, _re_eff(c)))
+            if len(centrals) >= 2:
+                by_re = [nm for nm, _r in sorted(centrals, key=lambda t: -t[1])]
+                canonical = sorted({nm for nm, _r in centrals},
+                                   key=lambda s: -chain_rank[s])
+                mapping = {frm: to for frm, to in zip(by_re, canonical)
+                           if frm != to}
+                if mapping:
+                    raw.append(("mcts_reclassify_rechain", 0.85,
+                                [{"op": "reclassify", "reclassify": {
+                                    "map": [{"from": k, "to": v}
+                                            for k, v in mapping.items()]}}],
+                                "Scripted Re-inversion identity repair "
+                                "(mech re_chain hard): reclassify re-sorts "
+                                "the chain by fitted Re (largest -> disk); "
+                                "type mandates applied by code."))
         for c in inv:
             target = str(c.get("name") or "").lower()
             if target not in {"bar", "agn", "bulge"} and not _companion(target):
@@ -584,6 +659,18 @@ def _enumerate_mb(graph, state_label: str, is_opening: bool) -> list:
             if len(remaining) > 1 and "disk" not in remaining \
                     and "singlesersic" not in remaining:
                 continue   # would land on a diskless multi-component inventory
+            if remaining == ["disk"]:
+                # multi->single terminal revert: singlesersic (n free by the
+                # reclassify n-release) dominates the lone n=1-mandated disk
+                raw.append((f"mcts_remove_{target}_to_singlesersic", 0.5,
+                            [{"op": "remove", "target": target},
+                             {"op": "reclassify", "reclassify": {
+                                 "map": [{"from": "disk",
+                                          "to": "singlesersic"}]}}],
+                            f"Scripted simpler-model hypothesis: remove "
+                            f"{target} and revert the disk to singlesersic "
+                            "(n released by the reclassify)."))
+                continue
             raw.append((f"mcts_remove_{target}", 0.5,
                         [{"op": "remove", "target": target}],
                         f"Scripted simpler-model competing hypothesis: remove "

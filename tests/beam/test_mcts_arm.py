@@ -514,3 +514,118 @@ def test_mcts_opening_band_executes_before_puct_frontier(tmp_path,
     scored2 = ucb_reorder(g)
     assert scored2[0]["action_id"] == "normal"
     assert not scored2[0].get("pinned")
+
+
+def _set_inv(g, label, comps):
+    g.g.nodes[label]["inventory"] = comps
+    g.g.nodes[label]["mech_checks"] = []
+
+
+def _comp(name, re, n, q, mag=13.0, pa=20.0):
+    return {"name": name, "type": "sersic", "x": 148.0, "y": 148.0,
+            "mag": mag, "re": re, "re_effective": re, "n": n, "q": q,
+            "pa": pa, "toggles": ({"n": 0} if name in ("disk", "bar") else {})}
+
+
+# ------------------------- Re-inversion repair + singlesersic revert (galfit)
+def test_galfit_rechain_reclassify_on_inversion(tmp_path, test_data_dir):
+    """KILOGAS_4 rerun A.1: an inverted {disk,bulge} (re_bulge >> re_disk,
+    mech re_chain HARD) must yield the rank-based reclassify repair —
+    largest Re -> disk, name multiset unchanged (swap_hint is retired; the
+    mech entry itself is the trigger)."""
+    from beam.mcts import enumerate_candidates
+
+    g, label, _ = _single_galfit_graph(tmp_path, test_data_dir)
+    _set_inv(g, label, [_comp("disk", 3.2, 1.0, 0.59, mag=14.4),
+                        _comp("bulge", 16.5, 0.76, 0.33, mag=12.0)])
+    g.g.nodes[label]["mech_checks"] = [
+        {"severity": "hard", "check": "re_chain",
+         "detail": "re inversion: re_bulge(16.5px) exceeds re_disk(3.2px)"}]
+    cands = enumerate_candidates(g, label, is_opening=False)
+    tags = {c.expected_behavior_tag: c for c in cands}
+    assert "mcts_reclassify_rechain" in tags
+    mapping = {e["from"]: e["to"]
+               for e in tags["mcts_reclassify_rechain"].primitives[0].reclassify.map}
+    # rank-based swap: the 16.5px component becomes the disk
+    assert mapping == {"bulge": "disk", "disk": "bulge"}
+    assert tags["mcts_reclassify_rechain"].prior == pytest.approx(0.85)
+    # the batch stays legal
+    from beam.candidate_schema import SurveyResponse, validate_survey
+
+    report = validate_survey(SurveyResponse(candidates=cands), g, label)
+    assert report.ok, [f"{i.code}: {i.message}" for i in report.errors]
+
+
+def test_galfit_three_way_rechain_map(tmp_path, test_data_dir):
+    """A three-component inversion reassigns by Re rank over the PRESENT
+    slots (largest -> disk, middle -> bar, smallest -> bulge)."""
+    from beam.mcts import enumerate_candidates
+
+    g, label, _ = _single_galfit_graph(tmp_path, test_data_dir)
+    _set_inv(g, label, [_comp("disk", 4.1, 1.0, 0.45, mag=14.4),
+                        _comp("bulge", 16.4, 0.76, 0.31, mag=12.0),
+                        _comp("bar", 2.7, 0.5, 0.23, mag=13.5)])
+    g.g.nodes[label]["mech_checks"] = [
+        {"severity": "hard", "check": "re_chain", "detail": "re inversion"}]
+    cands = enumerate_candidates(g, label, is_opening=False)
+    tags = {c.expected_behavior_tag: c for c in cands}
+    mapping = {e["from"]: e["to"]
+               for e in tags["mcts_reclassify_rechain"].primitives[0].reclassify.map}
+    assert mapping == {"bulge": "disk", "disk": "bar", "bar": "bulge"}
+
+
+def test_galfit_lone_disk_removal_reverts_to_singlesersic(tmp_path,
+                                                          test_data_dir):
+    """KILOGAS_4 rerun A.3: removing the companion of a 2-component parent
+    lands on the SINGLESERSIC slot (n free), never on a lone n=1-FIXED
+    disk."""
+    from beam.mcts import enumerate_candidates
+    from beam.candidate_schema import SurveyResponse, validate_survey
+
+    g, label, _ = _single_galfit_graph(tmp_path, test_data_dir)
+    _set_inv(g, label, [_comp("disk", 16.0, 1.0, 0.59, mag=12.4),
+                        _comp("bulge", 3.0, 2.0, 0.85, mag=14.0)])
+    cands = enumerate_candidates(g, label, is_opening=False)
+    tags = {c.expected_behavior_tag: c for c in cands}
+    assert "mcts_remove_bulge_to_singlesersic" in tags
+    assert "mcts_remove_bulge" not in tags   # the bare lone-disk form is gone
+    revert = tags["mcts_remove_bulge_to_singlesersic"]
+    assert [p.op for p in revert.primitives] == ["remove", "reclassify"]
+    assert revert.expected_C_prime == "{singlesersic}"
+    report = validate_survey(SurveyResponse(candidates=cands), g, label)
+    assert report.ok, [f"{i.code}: {i.message}" for i in report.errors]
+
+
+# --------------------- Re-inversion repair + revert (mb, arcsec inventory)
+def test_mb_rechain_reclassify_and_revert(tmp_path, test_data_dir):
+    """The mb enumerator mirrors both identity channels: rank-based
+    reclassify on a mech re_chain inversion, and the remove-to-lone-disk
+    terminal revert to singlesersic (n released by op_reclassify)."""
+    from beam.mcts import enumerate_candidates
+    from beam_mb.candidate_schema_mb import (MbSurveyResponse,
+                                             validate_mb_survey)
+
+    g, gdir = _mb_mcts_graph(tmp_path, test_data_dir)
+    label = g.latest_state()
+    # inverted {disk, bulge} arcsec inventory + mech re_chain hard
+    g.g.nodes[label]["inventory"] = [
+        {"name": "disk", "type": "sersic", "re": 0.8, "re_effective": 0.8,
+         "n": 1.0, "q": 0.6, "pa": -54.0, "x": 0.0, "y": 0.0, "mags": {},
+         "toggles": {}},
+        {"name": "bulge", "type": "sersic", "re": 6.2, "re_effective": 6.2,
+         "n": 0.8, "q": 0.85, "pa": -54.0, "x": 0.0, "y": 0.0, "mags": {},
+         "toggles": {}}]
+    g.g.nodes[label]["mech_checks"] = [
+        {"severity": "hard", "check": "re_chain", "detail": "re inversion"}]
+    cands = enumerate_candidates(g, label, is_opening=False)
+    tags = {c.expected_behavior_tag: c for c in cands}
+    assert "mcts_reclassify_rechain" in tags
+    mapping = {e.src: e.dst
+               for e in tags["mcts_reclassify_rechain"].primitives[0].reclassify.map}
+    assert mapping == {"bulge": "disk", "disk": "bulge"}
+    # depth<=1 cap is 3: the revert direction rides alongside
+    assert "mcts_remove_bulge_to_singlesersic" in tags
+    revert = tags["mcts_remove_bulge_to_singlesersic"]
+    assert [p.op for p in revert.primitives] == ["remove", "reclassify"]
+    report = validate_mb_survey(MbSurveyResponse(candidates=cands), g, label)
+    assert report.ok, [f"{i.code}: {i.message}" for i in report.errors]

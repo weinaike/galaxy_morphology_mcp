@@ -293,10 +293,16 @@ def project_mb_inventory(parent_inv: list[dict], primitives: list[dict],
                     if params.get("pa_sky_deg") is not None:
                         c["pa"] = params["pa_sky_deg"]
         elif op == "reclassify":
-            for m in p.get("reclassify", {}).get("map", []):
-                for c in inv:
-                    if (c.get("name") or "").lower() == (m.get("from", "").lower()):
-                        c["name"] = m.get("to")
+            # ATOMIC mapping application: a sequential per-entry rename
+            # breaks swap pairs (bulge->disk makes both comps 'disk', the
+            # next disk->bulge then renames BOTH back — the projection
+            # lands diskless and E_MULTIPLICITY falsely kills the repair)
+            mapping = {(m.get("from") or "").lower(): (m.get("to") or "").lower()
+                       for m in p.get("reclassify", {}).get("map", [])}
+            for c in inv:
+                nm = (c.get("name") or "").lower()
+                if nm in mapping:
+                    c["name"] = mapping[nm]
     return inv
 
 

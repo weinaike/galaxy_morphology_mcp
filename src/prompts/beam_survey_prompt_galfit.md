@@ -144,7 +144,7 @@ Your output is parsed and validated in code. **Errors** return this block to you
 - E_F1_MULTIPLICITY — the parent already carries an F1 row; at most one m=1 mode exists.
 - E_CLASS_CAP / CELL_DUP / E_R1_LEDGER / E_R2_EXACT — the landed state or parameter cells are closed or already known (diversify: another class, or a component across a bin boundary).
 - E_RESTRICTED_SPACE — the candidate targets Companion/Lens/OuterDisk/edgedisk — forbidden action slots on this branch (recognition as context stays legal).
-- E_RECLASSIFY — malformed reclassify map: unknown source name, target outside {disk,edgedisk,bulge,bar,lens,outerdisk}, duplicate target (must be a same-slot bijection), identity map (nothing re-typed), or used on the unfitted root A.0.
+- E_RECLASSIFY — malformed reclassify map: unknown source name, target outside {disk,bulge,bar,singlesersic}, duplicate target (must be a same-slot bijection), identity map (nothing re-typed), used on the unfitted root A.0, or a ->singlesersic map whose landed luminous inventory is not exactly {singlesersic} (+agn) — the multi->single terminal revert must bundle the removals that leave the single component.
 - E_BULGE_N_FREE — the bulge n is free from creation: `add(bulge, n fixed)`, a fixed-n opening-skeleton bulge, and `tune(bulge, n→fixed)` are all banned (initial 4 or 1, never a fixed toggle).
 - E_SKY_TOUCH / E_F1_TARGET / E_PARAM_TYPE — illegal parameter/target.
 - E_AGN_ADMISSION / E_COMPANION_TIMING — admission or timing rule violation.

@@ -298,3 +298,33 @@ def test_schema_version_rejects_old_graph(tmp_path, test_data_dir):
     g.commit()
     with pytest.raises(ValueError, match="schema version"):
         BeamGraph.load(str(gdir))
+
+
+# ------------------------------------- 9. mb-shaped tune direction identity
+def test_tune_kind_mb_shape_keeps_direction_resolution():
+    """mb plain tune is {"op":"tune","target":...,"params":{...}} — the
+    direction identity (crash ledger / mcts statistics substrate) must keep
+    per-axis resolution instead of collapsing to tune:?.bound."""
+    from beam.enqueue import _primitive_kinds
+
+    mb_tune = {"op": "tune", "target": "bar",
+               "params": {"re_px": 3.5, "q": 0.4, "panel_band": "decam_g"}}
+    assert _primitive_kinds([mb_tune]) == "tune:bar.q+re_px"
+    # galfit plain form unchanged
+    galfit_tune = {"op": "tune", "structure_name": "bar", "param": "re_px"}
+    assert _primitive_kinds([galfit_tune]) == "tune:bar.re_px"
+    # pydantic-input nested form (json-contract shape) also resolves
+    nested = {"op": "tune", "tune": {"structure_name": "bulge",
+                                     "param": "n", "toggle": 1}}
+    assert _primitive_kinds([nested]) == "tune:bulge.n"
+
+
+def test_mark_failed_mb_tune_crash_kind(mini_graph):
+    graph, label = mini_graph
+    mb_tune = {"op": "tune", "target": "bar",
+               "params": {"re_px": 3.5, "panel_band": "decam_g"}}
+    aid = graph.add_pending({"action_id": "mbcrash", "pred_bic": 100.0,
+                             "expected_behavior_tag": "mb_tune",
+                             "primitives": [mb_tune]}, "s", label)
+    graph.mark_failed(aid, "GALFITS crash: singular matrix")
+    assert "tune:bar.re_px" in graph.crash_kinds()

@@ -47,6 +47,27 @@ def _parent_bulge_q(parent_inventory: list[dict]) -> float | None:
         return None
 
 
+def _tune_kind(p: dict) -> str:
+    """Direction identity of ONE tune primitive, format-mode aware.
+
+    galfit plain form: ``{"op":"tune","structure_name":...,"param":...}``;
+    mb plain form: ``{"op":"tune","target":...,"params":{...}}`` (a mb tune
+    may move several axes at once — the axes join into the identity; the
+    unit-tag panel_band is not a direction axis). Without this, every mb
+    tune collapses to ``tune:?.bound`` and direction-granular consumers
+    (mcts statistics, the crash ledger) lose their resolution."""
+    inner = p.get("tune") if isinstance(p.get("tune"), dict) else {}
+    name = (p.get("structure_name") or p.get("target")
+            or inner.get("structure_name")) or "?"
+    param = p.get("param") or inner.get("param")
+    if param is None:
+        params = p.get("params") if isinstance(p.get("params"), dict) else {}
+        axes = sorted(k for k, v in params.items()
+                      if k != "panel_band" and v is not None)
+        param = "+".join(axes) if axes else "bound"
+    return f"tune:{str(name).lower()}.{param}"
+
+
 def _primitive_kinds(primitives: list[dict]) -> str:
     kinds = []
     for p in primitives:
@@ -56,8 +77,7 @@ def _primitive_kinds(primitives: list[dict]) -> str:
         elif op == "remove":
             kinds.append(f"remove:{(p.get('target') or '').lower()}")
         elif op == "tune":
-            kinds.append(f"tune:{(p.get('structure_name') or '').lower()}."
-                         f"{(p.get('param') or 'bound')}")
+            kinds.append(_tune_kind(p))
         elif op == "convert":
             kinds.append("convert")
         elif op == "skeleton":
@@ -211,13 +231,13 @@ def ingest(graph, candidates: list[Candidate], session_id: str, parent_label: st
     def _prim_kind(p):
         op = p.get("op", "?")
         inner = p.get(op) if isinstance(p.get(op), dict) else {}
-        name = (p.get("structure_name") or inner.get("structure_name")) or ""
         if op == "add":
-            return f"add:{(name or '?').lower()}"
+            name = (p.get("structure_name") or inner.get("structure_name")) or "?"
+            return f"add:{name.lower()}"
         if op == "remove":
             return f"remove:{(p.get('target') or inner.get('remove') or '?').lower()}"
         if op == "tune":
-            return f"tune:{(name or '?').lower()}.{p.get('param') or inner.get('param') or 'bound'}"
+            return _tune_kind(p)
         return op
 
     for cand in candidates:

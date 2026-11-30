@@ -963,16 +963,17 @@ class BeamGraph:
         ledger = self.g.graph.setdefault("crash_kinds", {})
 
         def _kind(p):
+            from beam.enqueue import _tune_kind
+
             op = p.get("op", "?")
             inner = p.get(op) if isinstance(p.get(op), dict) else {}
-            name = (p.get("structure_name") or inner.get("structure_name")) or ""
             if op == "add":
-                return f"add:{(name or '?').lower()}"
+                name = (p.get("structure_name") or inner.get("structure_name")) or "?"
+                return f"add:{name.lower()}"
             if op == "remove":
                 return f"remove:{(p.get('target') or inner.get('remove') or '?').lower()}"
             if op == "tune":
-                param = p.get("param") or inner.get("param") or "bound"
-                return f"tune:{(name or '?').lower()}.{param}"
+                return _tune_kind(p)
             return op
 
         for p in rec.get("primitives", []):

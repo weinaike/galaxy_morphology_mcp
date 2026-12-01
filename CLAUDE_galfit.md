@@ -15,7 +15,7 @@ All Re / positions / sizes in this mode are **pixels (px)**: a px value read by 
 
 This section is the authoritative definition of the solution space for the single-band GALFIT flow: which components a fitted model may contain, the multiplicity rules, and the hard limits on component parameters. The workflow (`workflow_galfit.md`), the VLM candidate prompt (`beam_action_generation_prompt_galfit.md`) and the best-round verifier all reference this section; on any wording conflict, this section wins.
 
-**🔒 Branch restriction (`restrict-disk-bulge-bar-agn`, dataset-level)**: on this branch the allowed component inventory is **Disk (`sersic` with n = 1 fixed — 2026-11-17 expert alignment; the legacy `expdisk` encoding is no longer valid) / Bulge / Bar / AGN (psf) / F1 / Single Sersic (+ the fixed sky)**. **Lens, OuterDisk (envelope), Edge-on Disk (`edgedisk`) and Companion are outside the solution space**: no candidate may add, tune, type-switch or otherwise maintain them; `check_feedme_file` rejects any feedme containing them; the orchestrator discards any slip-through candidate and logs it as a "solution-space restriction discard". VLM diagnostic knowledge of these four components is retained (they may be described as unfitted residual context) but is never converted into actions. An edge-on-looking galaxy is fitted with the ordinary `sersic` (n=1 fixed) Disk with free q.
+**🔒 Branch restriction (`restrict-disk-bulge-bar-agn`, dataset-level; Companion admitted per the 2026-12-01 expert directive)**: on this branch the allowed component inventory is **Disk (`sersic` with n = 1 fixed — 2026-11-17 expert alignment; the legacy `expdisk` encoding is no longer valid) / Bulge / Bar / AGN (psf) / Companion (`sersic` or `psf`; centre always free, never in the concentric chain; an EMBEDDED companion is added only after Bulge/Bar are established — E_COMPANION_TIMING) / F1 / Single Sersic (+ the fixed sky)**. **Lens, OuterDisk (envelope) and Edge-on Disk (`edgedisk`) are outside the solution space**: no candidate may add, tune, type-switch or otherwise maintain them; `check_feedme_file` rejects any feedme containing them; the orchestrator discards any slip-through candidate and logs it as a "solution-space restriction discard". VLM diagnostic knowledge of these three components is retained (they may be described as unfitted residual context) but is never converted into actions. An edge-on-looking galaxy is fitted with the ordinary `sersic` (n=1 fixed) Disk with free q.
 
 ### 1. Allowed component inventory and multiplicity
 
@@ -199,9 +199,9 @@ The following plausible-looking pairwise forms were **tested on this machine's G
 
 The only reliable form is the **chained hard constraint `offset`** above.
 
-### 4. Companion exemption (not applicable on this branch)
+### 4. Companion exemption (active)
 
-On this branch companions are **outside the solution space** (see the branch restriction in the solution-space definition), so no companion exemption applies — the concentric chain covers exactly the main-galaxy central components present. (On unrestricted branches: companion numbers are strictly forbidden in the chain; their centres stay freely fitted with a relative ±5px soft window. Anchor choice: prefer the Disk; absent a Disk, the brightest central component.)
+Companions are **never part of the concentric chain**: companion numbers are strictly forbidden in the chain; their centres stay freely fitted with a relative ±5px soft window at insertion (the orchestrator writes it automatically). The chain covers exactly the main-galaxy central components present. Anchor choice: prefer the Disk; absent a Disk, the brightest central component.
 
 
 ## GALFIT component-type specification (must be strictly observed)

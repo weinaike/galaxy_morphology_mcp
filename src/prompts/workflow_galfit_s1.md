@@ -18,14 +18,15 @@
 **专家提供的成分组合：**
 {expert_components}
 
-### T 到引擎槽位的翻译规则（本分支解空间：Disk(sersic, n=1 固定) / Bulge / Bar / AGN(psf) / F1 / SingleSersic）
+### T 到引擎槽位的翻译规则（本分支解空间：Disk(sersic, n=1 固定) / Bulge / Bar / AGN(psf) / Companion(sersic|psf) / F1 / SingleSersic）
 
 - `bulge(sersic,psf)` → bulge 槽位；候选模型中的 **psf 即塌缩替换通道**（Bulge Re 塌缩 <0.5 px 时，`remove(bulge)+add(agn,psf)` 是合法的候选模型切换）
 - `disk(...)` → disk 槽位（sersic，n=1 固定（`5) 1 0`）——2026-11-17 专家对齐后的指数盘编码，本分支多成分模型的盘一律如此；与专家的 sersic n=1 模型直接一致）；若 T 的**唯一**成分是盘且专家候选模型写 sersic → singlesersic 槽位（单成分 regime，n 自由）
 - `bar(sersic)` → bar 槽位（n=0.5 固定，q 硬上限 0.8）
 - `agn(psf)` / `nucleus` / `Nucleus` → AGN 点核（psf）
+- `companion(sersic|psf, args={x=…, y=…, re=…})` → companion 槽位（2026-12-01 专家指令准入；`args` 中的 x/y/Re 等初始参数经 directives 传给侦察轮；伴星中心始终自由、不进同心链；psf 类型只能是全场唯一的 psf 块——与 AGN 并存时用 sersic）
 - 偏心 / `Fourier` / `F1` → 阶段三的保留 F1 仲裁（只作用于 Disk / SingleSersic，amplitude>0.02 且 BIC_eff 不恶化才保留）
-- T 中的 `lens` / `edgedisk` / `companion` / `outerdisk` **不在本分支解空间**：在报告中明确记录该冲突，按 T 的合法子集继续（`check_feedme_file` 会直接拒绝这些成分，强行添加只会浪费预算）
+- T 中的 `lens` / `edgedisk` / `outerdisk` **不在本分支解空间**：在报告中明确记录该冲突，按 T 的合法子集继续（`check_feedme_file` 会直接拒绝这些成分，强行添加只会浪费预算）
 
 **约束语义（硬）：** 最终模型必须落在 T（或其塌缩/单成分等价形态）内；不允许添加 T 之外的成分；当图中出现 combo==T 的轮次后，不再增删成分、只调参数与约束。若拟合证据与 T 强烈矛盾（例如 T 无 bar 但棒特征压倒性），**不得擅自改 T** —— 照常按 T 完成拟合，并在最终报告中完整记录矛盾证据（专家保留裁决权）。
 
@@ -77,7 +78,7 @@
     {"best_turn":"<最佳轮次的目录名>","components":["<最优轮次包含的物理成分>"],"galaxy_type":"edge-on/face-on/elliptical"}
     ```
     其中 best_turn 的值为 archives/ 下最佳轮次子目录的名称（如 20260414T093323.c1993a48）。
-    物理成分类型取值：[Disk,Bulge,Bar,Nucleus,Fourier,SingleSersic]（本分支解空间不含 Companion/Lens）。
+    物理成分类型取值：[Disk,Bulge,Bar,Nucleus,Companion,Fourier,SingleSersic]（本分支解空间不含 Lens/OuterDisk；Companion 于 2026-12-01 准入）。
     galaxy_type 可选值为 [edge-on,face-on,elliptical]；盘星系的 Disk 成分 q<0.3 则认定为侧向盘（edge-on）。
 
 ## 待分析星系

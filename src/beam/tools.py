@@ -642,10 +642,9 @@ def _apply_candidate_mb(graph, action_id: str, rec: dict, parent: dict,
             hypo = project_mb_inventory(parent.get("inventory", []), prims,
                                         bands_meta)
             from beam.cells import CellLedger, skeleton_class
-            from beam.graph import CLASS_CAPS
-            # meta-driven dynamic caps (2026-12-01); constant = legacy fallback
-            class_caps = dict((graph.g.graph.get("meta", {}) or {})
-                              .get("class_caps") or CLASS_CAPS)
+            # dynamic shares of the TOTAL budget (2026-12-01): user-directed
+            # repair grants grow the shares (graph.effective_class_caps)
+            class_caps = graph.effective_class_caps()
 
             cls = skeleton_class(hypo)
             if graph.class_attempt_counts().get(cls, 0) >= class_caps[cls]:
@@ -795,10 +794,9 @@ def apply_candidate(
         if hypo_inv is not None and not f1_reserved:
             from beam.cells import (CellLedger, primitives_carry_f1,
                                     skeleton_class)
-            from beam.graph import CLASS_CAPS
-            # meta-driven dynamic caps (2026-12-01); constant = legacy fallback
-            class_caps = dict((graph.g.graph.get("meta", {}) or {})
-                              .get("class_caps") or CLASS_CAPS)
+            # dynamic shares of the TOTAL budget (2026-12-01): user-directed
+            # repair grants grow the shares (graph.effective_class_caps)
+            class_caps = graph.effective_class_caps()
             cls = skeleton_class(hypo_inv)
             if graph.class_attempt_counts().get(cls, 0) >= class_caps[cls]:
                 graph.mark_discarded(

@@ -26,7 +26,20 @@ Q_BAR = [0.1, 0.2, 0.4]
 N_B = [2.0, 4.0]
 
 BULGE_FAMILY = {"bulge", "singlesersic", "sersic", "sersic2"}
-PRESENCE_ONLY = {"agn", "psf", "companion", "comp", "secondary", "satellite"}
+# 2026-12-01 user-authorised gate change (KILOGAS_143): companions left
+# PRESENCE_ONLY — they now carry a real parameter cell (x/y position bins +
+# Re bins; q/PA bins added the same day by user call — a pure
+# shape/orientation tune must also be able to open a cell). Presence-only
+# registration made every post-execution companion tune a CELL_DUP (the
+# companion cell never moved), i.e. a fitted companion's position/size
+# could never be re-explored once its inventory had executed; only agn/psf
+# stay presence-only (true point sources carry no meaningful x/y/Re
+# structure beyond the PSF scale).
+PRESENCE_ONLY = {"agn", "psf"}
+COMPANION_PREFIXES = ("companion", "comp", "secondary", "satellite")
+POS_B = [float(32 * i) for i in range(1, 23)]   # 32 px position bins (0..704)
+RE_COMP = [4.0, 8.0, 16.0, 32.0, 64.0]          # companion Re bins (px)
+Q_COMP = [0.25, 0.5, 0.75]                      # companion q bins (b/a)
 
 
 def _bin(v, bounds):
@@ -55,8 +68,18 @@ def comp_cell(c: dict):
     """The JOINT bin-tuple of ONE component (its parameter cell)."""
     name = (c.get("name") or "?").lower()
     t = (c.get("type") or "").lower()
+    if name.startswith(COMPANION_PREFIXES):
+        # 2026-12-01: companions register position + Re + q/PA bins (see the
+        # PRESENCE_ONLY note above) — a companion tune that moves the centre
+        # across a 32 px bin, the Re across a bin boundary, or q/PA across
+        # their bands opens a NEW cell. psf companions carry no Re/q/PA:
+        # _bin(None) -> "x" degrades their cell to position-only (the
+        # identifying parameters of a point source; user note 2026-12-01).
+        return (name, _bin(c.get("x"), POS_B), _bin(c.get("y"), POS_B),
+                _bin(_re_eff(c), RE_COMP),
+                _bin(c.get("q", c.get("ba")), Q_COMP), _bin(_pa_norm(c.get("pa")), PA_B))
     if name in PRESENCE_ONLY or (t == "psf" and name not in BULGE_FAMILY):
-        return (name,)                        # agn / companions: presence only
+        return (name,)                        # agn / psf point cores: presence only
     re = _re_eff(c)
     q = c.get("q", c.get("ba"))
     pa = _pa_norm(c.get("pa"))

@@ -1,7 +1,7 @@
 # Component Addition Specification
 
 ## GALFIT component-type rules (must be strictly followed)
-**Branch restriction (`restrict-disk-bulge-bar-agn`)**: only Disk / Bulge / Bar / AGN (psf) / F1 / SingleSersic are addable on this branch — Lens, OuterDisk (a second Disk/envelope component), edgedisk and Companion additions are forbidden (outside the solution space; see CLAUDE.md).
+**Branch restriction (`restrict-disk-bulge-bar-agn`; Companion admitted per the 2026-12-01 expert directive)**: only Disk / Bulge / Bar / AGN (psf) / Companion (sersic or psf) / F1 / SingleSersic are addable on this branch — Lens, OuterDisk (a second Disk/envelope component) and edgedisk additions are forbidden (outside the solution space; see CLAUDE.md).
 - To add a Disk, use component type `sersic` with **n = 1 fixed** (2026-11-17 expert alignment — the exponential disk is encoded as a Sérsic whose n is pinned at 1, rows `5) 1 0`; the legacy `expdisk` type is no longer used).
 - To add a Bulge, use component type `sersic`.
 - When the added Bulge has Re < 0.2 pixel, the type must be changed to `psf` (it has collapsed to a point source); when Re is in the 0.2–0.5 pixel border zone, you may create a competing `psf` variant for comparison — adopt the `psf` only if the residuals are clearly better, otherwise keep `sersic`; for Re > 0.5 px keep the `sersic` type.

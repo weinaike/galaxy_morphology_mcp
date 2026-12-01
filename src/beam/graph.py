@@ -1209,6 +1209,28 @@ class BeamGraph:
         return [label for label, attrs in self.g.nodes(data=True)
                 if attrs.get("global_iter_id", 0) > 0]
 
+    def effective_class_caps(self) -> dict:
+        """Class caps as dynamic shares of the TOTAL budget (N_max + granted
+        repair rounds).
+
+        2026-12-01 user-authorised gate change (KILOGAS_143): the budget
+        check already counts granted repair rounds (n_max_effective), but
+        the caps stayed shares of the bare N_max — a filled share then
+        blocked the very fits a user grant was meant to buy (class b 4/4
+        discarded a user-directed companion tune at enqueue). Grants are
+        USER-DIRECTED ONLY, so growing the shares under them cannot be
+        triggered by the agent; without a grant the persisted per-run caps
+        are returned unchanged (never shrunk below them either)."""
+        meta = self.g.graph.get("meta", {}) or {}
+        caps = dict(meta.get("class_caps") or CLASS_CAPS)
+        rb = self.g.graph.get("repair_budget", {}) or {}
+        granted = int(rb.get("granted", 0) or 0)
+        if granted <= 0:
+            return caps
+        grown = class_caps_for(int(meta.get("N_max", N_MAX)) + granted)
+        return {k: max(caps.get(k, 0), grown.get(k, 0))
+                for k in ("a", "b", "c")}
+
     def class_attempt_counts(self) -> dict:
         """Executed (non-F1-reserved) attempts per skeleton class a/b/c —
         the unit of the 2026-10-17 class caps."""

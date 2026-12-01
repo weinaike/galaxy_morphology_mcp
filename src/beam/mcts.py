@@ -726,9 +726,9 @@ def enumerate_candidates(graph, state_label: str, is_opening: bool) -> list:
     inv = state.get("inventory", [])
     is_root_opening = is_opening
     combo_counts = graph.combo_counts()
-    from beam.graph import CLASS_CAPS
-    class_caps = dict((graph.g.graph.get("meta", {}) or {}).get("class_caps")
-                      or CLASS_CAPS)
+    # dynamic shares of the TOTAL budget (2026-12-01): user-directed repair
+    # grants grow the shares (graph.effective_class_caps)
+    class_caps = graph.effective_class_caps()
     refuted = graph.g.graph.get("refuted_hypotheses", [])
     temp = graph.g.graph.get("temporary_constraints", [])
     ledger = graph.input_ledger_signatures()

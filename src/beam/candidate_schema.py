@@ -229,16 +229,17 @@ RECLASSIFY_TARGETS = {"disk", "bulge", "bar", "singlesersic"}
 
 # ── Branch solution-space restriction (restrict-disk-bulge-bar-agn) ─────────
 # Dataset-level: the ACTION space is closed to Disk/Bulge/Bar/AGN(+F1 riding
-# the disk, singlesersic regime, fixed sky). VLM RECOGNITION is untouched —
-# Phase-1 may describe lens-type bumps / companion blobs as residual context —
-# but no candidate may generate, tune, remove, convert or reclassify toward
-# Companion / Lens / OuterDisk / edgedisk (E_RESTRICTED_SPACE; the prompt
-# layer carries the same note; check_feedme_file rejects them structurally).
-BRANCH_ALLOWED_SLOTS = {"disk", "bulge", "bar", "agn", "singlesersic"}
+# the disk, singlesersic regime, fixed sky) — and, per the astronomy expert's
+# directive of 2026-12-01, Companion(s) are ADMITTED (sersic or psf, free
+# centres, never in the concentric chain; E_COMPANION_TIMING still gates the
+# embedded-companion ordering). Lens / OuterDisk / edgedisk remain forbidden.
+# VLM RECOGNITION is untouched. (E_RESTRICTED_SPACE; the prompt layer carries
+# the same note; check_feedme_file rejects the forbidden types structurally.)
+BRANCH_ALLOWED_SLOTS = {"disk", "bulge", "bar", "agn", "companion", "singlesersic"}
 BRANCH_FORBIDDEN_NOTICE = (
     "outside the solution space on branch restrict-disk-bulge-bar-agn "
-    "(allowed: disk/bulge/bar/agn(psf)/singlesersic (+F1, fixed sky); "
-    "forbidden: Companion/Lens/OuterDisk/edgedisk)"
+    "(allowed: disk/bulge/bar/agn(psf)/companion/singlesersic (+F1, fixed sky); "
+    "forbidden: Lens/OuterDisk/edgedisk)"
 )
 
 
@@ -247,8 +248,6 @@ def _branch_restricted(name: str) -> bool:
     n = (name or "").lower()
     if not n:
         return False
-    if n.startswith(("companion", "comp", "secondary", "satellite")):
-        return True
     return n in {"lens", "outerdisk", "outer_disk", "outer", "envelope", "edgedisk"}
 _COMPANION_RE = re.compile(r"^(companion|comp|secondary|satellite)", re.IGNORECASE)
 _F1_TARGETS = {"disk", "edgedisk", "singlesersic"}
@@ -1077,9 +1076,9 @@ def validate_survey(resp: SurveyResponse, graph, state_label: str,
             parent_has_f1 = False
     combo_counts = graph.combo_counts()
     cap = 0  # placeholder — the class-cap check reads the caps dict below
-    from beam.graph import CLASS_CAPS
-    class_caps = dict((graph.g.graph.get("meta", {}) or {}).get("class_caps")
-                      or CLASS_CAPS)
+    # dynamic shares of the TOTAL budget (2026-12-01): user-directed repair
+    # grants grow the shares (graph.effective_class_caps)
+    class_caps = graph.effective_class_caps()
     refuted = graph.g.graph.get("refuted_hypotheses", [])
     temp = graph.g.graph.get("temporary_constraints", [])
     ledger = graph.input_ledger_signatures()

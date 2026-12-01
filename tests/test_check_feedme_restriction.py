@@ -2,8 +2,10 @@
 
 Covers the mechanical gate in ``tools/beam_actions_galfit``:
 ``check_feedme_file`` rejects feedmes containing a forbidden component
-(Companion / Lens / OuterDisk / edgedisk) — errors, so the orchestrator
-fixes the structure before any ``run_galfit`` call. (The retired
+(Lens / OuterDisk / edgedisk) — errors, so the orchestrator fixes the
+structure before any ``run_galfit`` call. Companion(s) are ADMITTED per
+the 2026-12-01 expert directive (sersic, or psf as the sole psf block);
+the expdisk Disk encoding stays retired. (The retired
 ``generate_galfit_beam_actions`` markdown scanner was deleted with the tool.)
 """
 
@@ -89,29 +91,30 @@ def _make_feedme(tmp_path: Path, components: list[tuple[str, str]]) -> str:
 class TestCheckFeedmeRestriction:
     """check_feedme_file rejects forbidden components (branch restriction)."""
 
-    def test_companion_sersic_rejected(self, tmp_path):
-        feedme = _make_feedme(tmp_path, [("disk", "expdisk"), ("companion", "sersic")])
+    def test_companion_sersic_admitted(self, tmp_path):
+        # 2026-12-01 expert directive: companion (sersic) is in the solution
+        # space — no restriction error may fire (other failures, e.g. missing
+        # image paths in this synthetic header, are unrelated)
+        feedme = _make_feedme(tmp_path, [("disk", "sersic"), ("companion", "sersic")])
+        result = check_feedme_file(feedme)
+        assert not any(RESTRICTION_MARKER in e for e in result["errors"])
+
+    def test_second_psf_beside_agn_still_rejected(self, tmp_path):
+        # a psf companion is legal only as the sole psf block; beside an AGN
+        # the psf-multiplicity rule (AGN = the one allowed point source) fires
+        feedme = _make_feedme(tmp_path, [("disk", "sersic"), ("agn", "psf"), ("companion", "psf")])
         result = check_feedme_file(feedme)
         assert result["status"] == "failure"
-        assert any(RESTRICTION_MARKER in e for e in result["errors"])
+        assert any("psf" in e and RESTRICTION_MARKER in e for e in result["errors"])
 
-    def test_companion_psf_rejected(self, tmp_path):
-        # companion named psf block: caught by name AND by the psf-multiplicity rule
-        feedme = _make_feedme(tmp_path, [("disk", "expdisk"), ("agn", "psf"), ("companion", "psf")])
-        result = check_feedme_file(feedme)
-        assert result["status"] == "failure"
-        restriction_errors = [e for e in result["errors"] if RESTRICTION_MARKER in e]
-        assert len(restriction_errors) >= 2  # name-based + psf-count
-
-    def test_companion2_disambiguation_rejected(self, tmp_path):
+    def test_companion2_disambiguation_admitted(self, tmp_path):
+        # auto-indexed colliding names stay legal (companion, companion2, ...)
         feedme = _make_feedme(
             tmp_path,
-            [("disk", "expdisk"), ("companion", "sersic"), ("companion2", "sersic")],
+            [("disk", "sersic"), ("companion", "sersic"), ("companion2", "sersic")],
         )
         result = check_feedme_file(feedme)
-        assert result["status"] == "failure"
-        # both disambiguated names are flagged
-        assert sum(RESTRICTION_MARKER in e for e in result["errors"]) >= 2
+        assert not any(RESTRICTION_MARKER in e for e in result["errors"])
 
     def test_lens_rejected(self, tmp_path):
         feedme = _make_feedme(
@@ -136,11 +139,12 @@ class TestCheckFeedmeRestriction:
         assert result["status"] == "failure"
         assert any("edgedisk" in e and RESTRICTION_MARKER in e for e in result["errors"])
 
-    def test_satellite_secondary_names_rejected(self, tmp_path):
-        feedme = _make_feedme(tmp_path, [("disk", "expdisk"), ("satellite", "psf")])
+    def test_satellite_companion_prefix_admitted(self, tmp_path):
+        # satellite/secondary/comp are companion-family prefixes — admitted
+        # (a lone psf companion is the legal sole-psf configuration)
+        feedme = _make_feedme(tmp_path, [("disk", "sersic"), ("satellite", "psf")])
         result = check_feedme_file(feedme)
-        assert result["status"] == "failure"
-        assert any(RESTRICTION_MARKER in e for e in result["errors"])
+        assert not any(RESTRICTION_MARKER in e for e in result["errors"])
 
     def test_legal_inventory_passes_restriction(self, tmp_path):
         # positive control: disk + bulge + bar + agn (+ sky) — no restriction errors
@@ -188,14 +192,15 @@ def test_candidate_schema_restricted_generation():
         [{"op": "add", "add": {"structure_name": "lens",
                                "component_type": "sersic", "re_px": 8.0}}])
     assert "E_RESTRICTED_SPACE" in codes(
-        [{"op": "add", "add": {"structure_name": "companion",
-                               "component_type": "psf"}}])
-    assert "E_RESTRICTED_SPACE" in codes(
         [{"op": "add", "add": {"structure_name": "outerdisk",
                                "component_type": "sersic", "re_px": 30.0}}])
     assert "E_RESTRICTED_SPACE" in codes(
         [{"op": "tune", "tune": {"structure_name": "lens", "param": "q",
                                   "value": 0.7}}])
+    # 2026-12-01 expert directive: companion is an allowed action target
+    assert "E_RESTRICTED_SPACE" not in codes(
+        [{"op": "add", "add": {"structure_name": "companion",
+                               "component_type": "psf"}}])
     # legal targets unaffected (agn admission aside)
     assert "E_RESTRICTED_SPACE" not in codes(
         [{"op": "add", "add": {"structure_name": "bar",

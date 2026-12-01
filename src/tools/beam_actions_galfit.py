@@ -25,17 +25,19 @@ dotenv.load_dotenv()
 # ── Branch solution-space restriction (restrict-disk-bulge-bar-agn) ─────────
 # Only Disk (sersic with n=1 FIXED — 2026-11-17 expert alignment; the legacy
 # expdisk encoding is no longer valid) / Bulge / Bar / AGN (psf) / singlesersic
-# (+ F1 + fixed sky) are legal on this branch. Companion, Lens, OuterDisk
-# (envelope / 2nd disk) and edgedisk are outside the solution space. Enforced
-# mechanically here (check_feedme_file rejects them) in addition to the
-# prompt-level Restricted Action Space note in beam_survey_prompt_galfit.md.
-BRANCH_ALLOWED_COMPONENTS = "disk(sersic n=1 fixed)/bulge/bar/agn(psf)/singlesersic (+F1, fixed sky)"
+# (+ F1 + fixed sky) are legal on this branch — and, per the astronomy
+# expert's directive of 2026-12-01, Companion(s) (sersic or psf) are ADMITTED
+# (free centres, exempt from the concentric chain; the psf/sersic area rule
+# applies). Lens, OuterDisk (envelope / 2nd disk) and edgedisk remain outside
+# the solution space. Enforced mechanically here (check_feedme_file rejects
+# the forbidden ones) in addition to the prompt-level Restricted Action Space
+# note in beam_survey_prompt_galfit.md.
+BRANCH_ALLOWED_COMPONENTS = "disk(sersic n=1 fixed)/bulge/bar/agn(psf)/companion/singlesersic (+F1, fixed sky)"
 BRANCH_FORBIDDEN_NOTICE = (
     "outside the solution space on branch restrict-disk-bulge-bar-agn "
-    f"(allowed: {BRANCH_ALLOWED_COMPONENTS}; forbidden: Companion/Lens/OuterDisk/edgedisk)"
+    f"(allowed: {BRANCH_ALLOWED_COMPONENTS}; forbidden: Lens/OuterDisk/edgedisk)"
 )
 _FORBIDDEN_NAME_PREFIXES = (
-    "companion", "comp", "secondary", "satellite",
     "lens", "outerdisk", "outer_disk", "outer", "envelope",
 )
 # The shared system message (residual_analysis_message.md) is written for the
@@ -413,10 +415,11 @@ def check_feedme_file(
             "models); rename it to keep ledger signatures unambiguous."
         )
 
-    # Branch solution-space restriction (restrict-disk-bulge-bar-agn): Companion,
-    # Lens, OuterDisk (envelope / 2nd expdisk) and edgedisk are rejected outright.
-    # Keyed on the semantic `# STRUCTURE:` name (prefix match, catching the
-    # disambiguated suffixes companion2/…) and on the feedme component type.
+    # Branch solution-space restriction (restrict-disk-bulge-bar-agn): Lens,
+    # OuterDisk (envelope / 2nd expdisk) and edgedisk are rejected outright
+    # (Companion admitted per the 2026-12-01 expert directive). Keyed on the
+    # semantic `# STRUCTURE:` name (prefix match) and on the feedme component
+    # type.
     for c in inventory:
         lname = str(c["name"]).lower()
         if lname.startswith(_FORBIDDEN_NAME_PREFIXES):

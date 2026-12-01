@@ -209,12 +209,11 @@ def ingest(graph, candidates: list[Candidate], session_id: str, parent_label: st
     crash_kinds = graph.crash_kinds() if hasattr(graph, "crash_kinds") else {}
     from beam.cells import (CellLedger, cells_of, primitives_carry_f1,
                             skeleton_class)
-    from beam.graph import CLASS_CAPS
-    # caps are dynamic diversity shares of N_max (2026-12-01) — read the
-    # per-run values persisted in graph meta; the constant is the fallback
-    # for pre-dynamic graphs whose meta lacks the key.
-    class_caps = dict((graph.g.graph.get("meta", {}) or {}).get("class_caps")
-                      or CLASS_CAPS)
+    # caps are dynamic diversity shares of the TOTAL budget (2026-12-01):
+    # N_max + granted repair rounds (user-directed grants grow the shares —
+    # see BeamGraph.effective_class_caps); without a grant this equals the
+    # per-run values persisted in graph meta.
+    class_caps = graph.effective_class_caps()
     cell_ledger = CellLedger.from_graph(graph)
     cls_counts = graph.class_attempt_counts()
     parent = graph.state(parent_label)

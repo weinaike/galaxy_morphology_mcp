@@ -79,20 +79,36 @@ def test_init_beam_params_persist(galaxy):
 def test_class_caps_dynamic_from_n_max(galaxy):
     """2026-12-01: skeleton-class caps are diversity shares of N_max —
     a fixed at 2, b/c = int(0.6·N)/int(0.8·N), persisted in meta; the
-    default N_max=15 yields {a:2, b:9, c:12} (legacy {2,4,5} at N_max=7)."""
+    default N_max=7 yields {a:2, b:4, c:5} (N_max=15 -> {2,9,12})."""
     g = BeamGraph.init(str(galaxy), str(galaxy / "_iter1.feedme"), stage1={},
                        n_max=30)
     assert g.g.graph["meta"]["class_caps"] == {"a": 2, "b": 18, "c": 24}
     assert g.snapshot()["config"]["class_caps"] == {"a": 2, "b": 18, "c": 24}
 
-    # default budget (N_max=15)
+    # default budget (N_max=7)
     g_def = BeamGraph.init(str(galaxy), str(galaxy / "_iter1.feedme"), stage1={})
-    assert g_def.g.graph["meta"]["class_caps"] == {"a": 2, "b": 9, "c": 12}
-    assert g_def.g.graph["meta"]["N_max"] == 15
+    assert g_def.g.graph["meta"]["class_caps"] == {"a": 2, "b": 4, "c": 5}
+    assert g_def.g.graph["meta"]["N_max"] == 7
 
     # survival across persistence
     g2 = BeamGraph.load(str(galaxy))
-    assert g2.g.graph["meta"]["class_caps"] == {"a": 2, "b": 9, "c": 12}
+    assert g2.g.graph["meta"]["class_caps"] == {"a": 2, "b": 4, "c": 5}
+
+
+def test_effective_class_caps_grow_with_repair_grant(galaxy):
+    """2026-12-01 (KILOGAS_143): caps are shares of the TOTAL budget —
+    a user-directed repair grant grows them (never shrinks the persisted
+    per-run caps); without a grant the persisted caps are returned as-is."""
+    g = BeamGraph.init(str(galaxy), str(galaxy / "_iter1.feedme"), stage1={})
+    assert g.effective_class_caps() == {"a": 2, "b": 4, "c": 5}
+
+    g.g.graph["repair_budget"] = {"cap": 4, "granted": 2, "log": []}
+    # shares of N_max + granted = 7 + 2 = 9 -> {2, 5, 7}
+    assert g.effective_class_caps() == {"a": 2, "b": 5, "c": 7}
+
+    # persisted caps above the grown share are kept, not shrunk
+    g.g.graph["meta"]["class_caps"] = {"a": 2, "b": 6, "c": 9}
+    assert g.effective_class_caps() == {"a": 2, "b": 6, "c": 9}
 
 
 def test_class_caps_for_unit():

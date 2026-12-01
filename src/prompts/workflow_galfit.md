@@ -32,9 +32,9 @@ Stage 2. Structure search (Beam Search)
 
 ### Constants (defaults; set once at beam_init via `beam_width` / `n_max` / `stagnation_max`, never mid-run)
 - Beam width W = 5 (queue capacity)
-- Global fitting budget **N_max = 15** ("15+1": fifteen exploration fits + exactly ONE reserved F1 arbitration fit on the best state, created by `beam_enqueue_f1`, counted in `n_f1_reserved` OUTSIDE N_max, and never re-run). Every successful fit counts toward N_max.
+- Global fitting budget **N_max = 7** ("7+1": seven exploration fits + exactly ONE reserved F1 arbitration fit on the best state, created by `beam_enqueue_f1`, counted in `n_f1_reserved` OUTSIDE N_max, and never re-run). Every successful fit counts toward N_max.
 - Early-stop threshold S_max = 3 (consecutive non-improvements)
-- Diversity gates (code-enforced): skeleton-class caps a=2 / b=int(0.6·N_max) / c=int(0.8·N_max) — diversity shares of the budget (legacy 2/4/5 at N_max=7; default N_max=15 → 2/9/12); per-component parameter-cell filter with x/y dual registration (floor-flagged candidates exempt)
+- Diversity gates (code-enforced): skeleton-class caps a=2 / b=int(0.6·N_max) / c=int(0.8·N_max) — diversity shares of the budget (at the default N_max=7 → 2/4/5; N_max=15 → 2/9/12); per-component parameter-cell filter with x/y dual registration (floor-flagged candidates exempt)
 
 ### BIC Convention (hard requirement)
 All model-quality comparisons and ΔBIC thresholds **always use BIC_eff** (`fit_statistics.bic_eff` = χ²/A_psf + k·ln(N/A_psf), with A_psf = π·(FWHM/2)², k = N_free, N = N_dof+k) — the 2D χ² normalised by independent resolution elements. Fall back to `bic1d` when unavailable (reference only).
@@ -45,7 +45,7 @@ Pending candidates are ordered by **pred_bic ascending** (ties keep insertion or
 ### Step 0. Initialisation (once per galaxy)
 1. **Write the root feedme `root.feedme`** in the galaxy's home directory (a purely MECHANICAL copy of the input feedme, with `# Component number: N` + `# STRUCTURE: <name>` comments per block; single sersic → `singlesersic`; sky block verbatim with toggle 0). The root is only the graph anchor — **never fitted**.
 2. `beam_init(galaxy_dir, root_feedme=<root.feedme>, candidate_generator=<"vlm"|"mcts">)` — validates the feedme, measures the PSF and the outer-isophote anchor q_iso once, creates `beam_state/graph.json` (root state A.0, unfitted). **The graph is the single source of truth**; `working_note.md` is its on-demand audit export (`beam_export_note`). Optional: `temporary_constraints_json`.
-   - **Candidate generator (persisted, cannot drift mid-run; default `mcts`)**: `vlm` = `survey_round`'s VLM surveyor (reads the comparison image; costs VLM tokens); `mcts` = the token-free scripted enumerator + PUCT selection (`mcts_round` drives the loop INSTEAD of `survey_round`, including the round-0 opening — no image is ever read; candidates still pass the same legality gates). The wrong entry point refuses with E_GENERATOR.
+   - **Candidate generator (persisted, cannot drift mid-run; default `vlm`)**: `vlm` = `survey_round`'s VLM surveyor (reads the comparison image; costs VLM tokens); `mcts` = the token-free scripted enumerator + PUCT selection (`mcts_round` drives the loop INSTEAD of `survey_round`, including the round-0 opening — no image is ever read; candidates still pass the same legality gates). The wrong entry point refuses with E_GENERATOR.
 3. **Round-0 opening**: vlm generator — `survey_round(galaxy_dir, state_label="A.0", opening_image=<rendered original PNG>)`; mcts generator — `mcts_round(galaxy_dir, state_label="A.0")` (scripted skeletons, no image). Either way: 1–3 ranked `skeleton` candidates (alphabet: `singlesersic` alone XOR any subset of {disk (sersic, n=1 fixed), bulge (sersic, n free), bar (sersic, n=0.5 fixed)}), code validates, enqueues (array order → negative pred_bic) and returns `next_candidate` (the top-ranked skeleton).
 4. **First fit**: `apply_candidate(galaxy_dir, action_id=<next_candidate>)` → `run_galfit(config_file=_iter1.feedme)` → `beam_record_fit(..., action_id=...)` → the generator's round function (`survey_round` / `mcts_round`). If the first fit errors or produces no comparison image, the skeleton seeding is broken — inspect the round's artefact, fix per its messages (vlm: re-run the opening survey with directives) and redo from step 3.
 
@@ -117,8 +117,8 @@ Stage 3. Science-goal calibration and report writing
 
 ## Run configuration (from the prompt invocation; empty/0 = engine default)
 
-- candidate_generator: `{candidate_generator}` — "vlm" or "mcts" (empty = mcts). Pass VERBATIM to `beam_init(candidate_generator=...)`. Under mcts the loop uses `mcts_round` everywhere `survey_round` is named in this workflow (including the round-0 opening — no image is read); calling `survey_round` there fails with E_GENERATOR by design.
-- n_max: `{n_max}` — fit budget (≈ main-loop iterations; default 15). When > 0, pass `beam_init(n_max=<value>)`.
+- candidate_generator: `{candidate_generator}` — "vlm" or "mcts" (empty = vlm, the engine default). Pass VERBATIM to `beam_init(candidate_generator=...)`. Under mcts the loop uses `mcts_round` everywhere `survey_round` is named in this workflow (including the round-0 opening — no image is read); calling `survey_round` there fails with E_GENERATOR by design.
+- n_max: `{n_max}` — fit budget (≈ main-loop iterations; default 7). When > 0, pass `beam_init(n_max=<value>)`.
 - stagnation_max: `{stagnation_max}` — early-stop threshold (default 3). When > 0, pass `beam_init(stagnation_max=<value>)`. A long vlm run (n_max 15/30) usually needs this raised proportionally (e.g. = n_max), or the stagnation stop fires long before the budget; under mcts the stagnation stop is disabled and this is ignored — n_max alone bounds the run.
 
 

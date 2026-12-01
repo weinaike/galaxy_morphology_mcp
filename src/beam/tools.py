@@ -225,18 +225,19 @@ def beam_init(
                                "(2026-10-10: back to 5 — the hedged-search runner-up "
                                "needs a queue slot). Paper sensitivity study: W=1 is "
                                "the greedy best-first baseline"] = 0,
-    n_max: Annotated[int, "Fit budget N_max; 0 = default 15 (+1 reserved F1 arbitration "
+    n_max: Annotated[int, "Fit budget N_max; 0 = default 7 (+1 reserved F1 arbitration "
                           "fit on the best state, counted outside N_max)"] = 0,
     stagnation_max: Annotated[int, "Stagnation stop threshold; 0 = default 3"] = 0,
     candidate_generator: Annotated[str, "Who authors the candidates every round: "
-                                       "'mcts' (default — token-free: a deterministic "
-                                       "scripted macro-action enumerator + PUCT "
-                                       "selection over per-direction reward statistics, "
-                                       "no image is ever read; the loop then uses "
-                                       "mcts_round instead of survey_round) or 'vlm' "
-                                       "(survey_round reads the comparison image and "
-                                       "proposes candidates; costs VLM tokens. Both "
-                                       "modes (galfit/galfits) support either)"] = "mcts",
+                                       "'vlm' (default — survey_round reads the "
+                                       "comparison image and proposes candidates; "
+                                       "costs VLM tokens) or 'mcts' (token-free: a "
+                                       "deterministic scripted macro-action enumerator "
+                                       "+ PUCT selection over per-direction reward "
+                                       "statistics, no image is ever read; the loop "
+                                       "then uses mcts_round instead of survey_round. "
+                                       "Both modes (galfit/galfits) support "
+                                       "either)"] = "vlm",
     mode: Annotated[str, "Format mode of this run: 'galfit' (single-band "
                          "feedme; default) or 'galfits' (multi-band .lyric "
                          "— root_feedme then points at the root lyric)"] = "galfit",
@@ -354,7 +355,7 @@ def beam_init(
                         "(token-free); then apply_candidate(next_candidate) -> "
                         "run_galfit -> beam_record_fit -> mcts_round for every "
                         "later round"
-                        if (candidate_generator or "mcts").lower() == "mcts" else
+                        if (candidate_generator or "vlm").lower() == "mcts" else
                         "beam graph initialised; run the round-0 opening survey "
                         "next (render_original, then survey_round(state_label="
                         "'A.0', opening_image=<rendered PNG>))"),

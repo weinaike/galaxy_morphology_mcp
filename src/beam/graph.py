@@ -59,7 +59,7 @@ GRAPH_FILE = "graph.json"
 # kept discarding the hedge entries; queue width costs nothing per se (fits
 # are bounded by N_max), so the hedge slot is cheap.
 BEAM_WIDTH = 5
-N_MAX = 15  # 2026-12-01: 7 -> 15 (user call — default run budget; mcts is the default generator and stagnation is disabled there, so n_max alone bounds the run)
+N_MAX = 7  # 2026-12-01: 15 -> 7 (user call — back to the austerity budget; vlm is the default generator again, so stagnation_max=3 also bounds the run)
 STAGNATION_MAX = 3  # 2026-10-10: 2 -> 3 (user call: at 2 the stop fired before hedges/repairs got their turn)
 # 2026-10-17 finalized dedup scheme (138-galaxy replay-validated, zero true
 # best-kill): the per-combo cap is RETIRED — the skeleton-CLASS caps
@@ -143,10 +143,10 @@ class BeamGraph:
              temporary_constraints: list[dict] | None = None,
              beam_width: int | None = None, n_max: int | None = None,
              stagnation_max: int | None = None,
-             candidate_generator: str = "mcts",
+             candidate_generator: str = "vlm",
              mode: str = "galfit") -> "BeamGraph":
         backend = _backend_for(mode)
-        generator = (candidate_generator or "mcts").strip().lower()
+        generator = (candidate_generator or "vlm").strip().lower()
         if generator not in ("vlm", "mcts"):
             raise ValueError(
                 f"candidate_generator must be 'vlm' or 'mcts', got {candidate_generator!r}")

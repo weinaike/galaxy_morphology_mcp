@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # batch_galfit_fitting.sh — batch driver for the single-band GALFIT beam-search
-# galaxy-fitting experiments.
+# galaxy-fitting experiments (2026-12-01 rewrite for the current engine).
 #
 # PURPOSE
 #   For every galaxy directory under <dir> (each containing a GALFIT *.feedme
@@ -11,34 +11,16 @@
 #   Galaxies with an existing report are skipped, so the script is
 #   restartable; interrupted runs resume their previous agent session.
 #
-# EXPERIMENTAL ARMS (--arm)
-#   baseline         Full pipeline: orchestrator agent + VLM surveyor.
-#   no_global_state  Ablation: the cross-round state digest is withheld from
-#                    the surveyor's prompt (enforced server-side).
-#   no_verdict_gate  Ablation: best-round selection uses metrics only; a
-#                    physicality FAIL no longer disqualifies a round from
-#                    becoming the current best s*.
-#   single_agent     Ablation: the VLM surveyor is disabled; the orchestrator
-#                    itself performs perception and authors candidate actions.
-#   The selected arm is passed to beam_init by the agent (per the injected
-#   note below), persisted in the beam-search state graph, and enforced by
-#   server code on every subsequent call — it cannot drift mid-run. Verify a
-#   run's arm via beam_status ("ablations" field) or the "Ablation arm" line
-#   in the galaxy's working_note.md.
-#
-# BEAM WIDTH (--beam-width)
-#   Beam width W of the search (sensitivity study: W=1 reproduces the greedy
-#   best-first baseline). The beam_width note is injected into the prompt only
-#   when the flag is given explicitly; the default (5) is the paper's main
-#   configuration and injects nothing, keeping the prompt identical to the
-#   baseline runs.
-#
-# NOTE ON PROMPT LANGUAGE
-#   Every prompt fragment this script generates (base argument, arm notes,
-#   beam-width note) is English, and the agent is instructed to write all
-#   outputs (working_note.md, analysis_report_*.md) in English. The workflow
-#   template itself (src/prompts/workflow_galfit.md) is left in its original
-#   form as used for the paper runs.
+# RUN CONFIGURATION (--generator / --n-max / --stagnation-max / --beam-width)
+#   The selected values are (a) rendered into the workflow prompt's Run
+#   configuration section ({candidate_generator} / {n_max} /
+#   {stagnation_max} — the same placeholders the MCP prompt path renders)
+#   and (b) injected as an explicit note instructing the agent to pass them
+#   VERBATIM to beam_init. Engine defaults (2026-12-01): candidate_generator
+#   = mcts (token-free scripted enumerator + PUCT), N_max = 15 (+1 reserved
+#   F1 arbitration fit outside N_max), stagnation_max = 3 (early-stop; the
+#   stagnation stop is DISABLED under mcts, so n_max alone bounds that run),
+#   beam width W = 5. 0 = engine default (nothing injected for that value).
 #
 # REQUIREMENTS
 #   bash 4+, python3, the `claude` CLI (authenticated), an MCP config JSON
@@ -49,15 +31,15 @@
 # OUTPUTS (per galaxy directory)
 #   analysis_report_*.md                      final report (the deliverable)
 #   <galaxy>_<session>_attempt<N>.log/.json   per-attempt agent log and result
-#   <search_dir>/session_mapping.tsv          galaxy x arm session/resume ledger
+#   <search_dir>/session_mapping.tsv          galaxy x config session/resume ledger
 #
 # EXAMPLES
-#   # main configuration over all galaxies
+#   # default configuration (mcts generator, engine-default budget)
 #   ./batch_galfit_fitting.sh -d /data/sample
-#   # ablation arms (use one directory per arm to keep results separate)
-#   ./batch_galfit_fitting.sh -d /data/sample_nogs --arm no_global_state
-#   ./batch_galfit_fitting.sh -d /data/sample_novg --arm no_verdict_gate
-#   ./batch_galfit_fitting.sh -d /data/sample_1ag  --arm single_agent
+#   # explicit run configuration
+#   ./batch_galfit_fitting.sh -d /data/sample --generator mcts --n-max 30
+#   # the VLM surveyor baseline (paper configuration: vlm + n_max 7)
+#   ./batch_galfit_fitting.sh -d /data/sample_vlm --generator vlm --n-max 7
 #   # beam-width sensitivity (greedy baseline)
 #   ./batch_galfit_fitting.sh -d /data/sample_w1 --beam-width 1
 #
@@ -69,14 +51,25 @@ Usage: batch_galfit_fitting.sh -d <galaxy-set-dir> [options]
 Options:
   -d, --dir <dir>             Galaxy-set directory (required)
   -g, --gpu <id>              CUDA_VISIBLE_DEVICES (default: 0)
-  --arm <name>                Experimental arm: baseline | no_global_state |
-                              no_verdict_gate | single_agent (default: baseline)
-  --beam-width <w>            Beam width; the beam_width note is injected into the
-                              prompt only when this flag is given explicitly
-                              (default: 5, not injected)
+  --generator <name>          Candidate generator passed to beam_init:
+                              mcts | vlm (default: mcts = engine default;
+                              the value is ALWAYS rendered into the prompt's
+                              Run configuration section, and injected as an
+                              explicit beam_init note)
+  --n-max <n>                 Fit budget N_max passed to beam_init
+                              (0 = engine default 15; +1 reserved F1 fit
+                              outside N_max either way)
+  --stagnation-max <n>        Stagnation early-stop threshold passed to
+                              beam_init (0 = engine default 3; ignored by
+                              the engine under the mcts generator)
+  --beam-width <w>            Beam width W passed to beam_init
+                              (0 = engine default 5)
   --prompt-extra-file <file>  Append free-form extra instructions to the prompt (optional)
   --mcp-config <file>         MCP config file (default: auto-resolved:
-                              .mcp.json > newest mcp-local-*.json in project root)
+                              .mcp.json > newest mcp-local-*.json in project
+                              root; the resolved file is JSON-validated
+                              before the first launch)
+  --settings <file>           Claude CLI --settings JSON file (optional)
   --model <model>             Claude model (default: glm-5.1)
   --target-galaxies <a,b,c>   Process only the named subset (comma-separated; empty = all)
   --fallback-model <model>    Fallback model on overload (optional)
@@ -89,11 +82,12 @@ Options:
   --force                     Re-process completed galaxies (a NEW report is required)
   -h, --help                  Show this help
 
-Experimental arms:
-  baseline         full pipeline (orchestrator + VLM surveyor)
-  no_global_state  cross-round state digest withheld from the surveyor
-  no_verdict_gate  best-round selection by metrics only (physicality verdict not gating)
-  single_agent     VLM surveyor disabled; the orchestrator performs perception itself
+Run-configuration defaults (engine, 2026-12-01):
+  candidate_generator = mcts (token-free; the loop then uses mcts_round
+                        everywhere survey_round is named in the workflow,
+                        including the round-0 opening — no image is read)
+  N_max = 15, stagnation_max = 3, W = 5; class caps are dynamic diversity
+  shares of N_max (a=2, b=int(0.6*N), c=int(0.8*N)).
 USAGE
 }
 
@@ -137,13 +131,15 @@ trap 'cleanup 143' TERM
 # ---------------- Defaults ----------------
 search_dir=""
 gpu=0
-arm="baseline"
-beam_width=5
-beam_width_explicit=false
+generator=""           # empty = engine default (mcts); always rendered into the prompt
+n_max=0                # 0 = engine default (15)
+stagnation_max=0       # 0 = engine default (3)
+beam_width=0           # 0 = engine default (5)
 model="glm-5.1"
 fallback_model=""
 max_budget=""
 mcp_config=""
+settings_file=""
 timeout_sec=10800      # per-galaxy timeout (3 h)
 max_retries=10         # max rate-limit rests (each a fixed 18 min wait)
 rl_wait=1080           # fixed rest after each rate-limit hit (seconds; 18 min)
@@ -159,14 +155,20 @@ while [[ $# -gt 0 ]]; do
             search_dir="$2"; shift 2 ;;
         -g|--gpu)
             gpu="$2"; shift 2 ;;
-        --arm)
-            arm="$2"; shift 2 ;;
+        --generator)
+            generator="$2"; shift 2 ;;
+        --n-max|--n_max)
+            n_max="$2"; shift 2 ;;
+        --stagnation-max|--stagnation_max)
+            stagnation_max="$2"; shift 2 ;;
         --beam-width)
-            beam_width="$2"; beam_width_explicit=true; shift 2 ;;
+            beam_width="$2"; shift 2 ;;
         --prompt-extra-file)
             prompt_extra_file="$2"; shift 2 ;;
         --mcp-config)
             mcp_config="$2"; shift 2 ;;
+        --settings)
+            settings_file="$2"; shift 2 ;;
         --model)
             model="$2"; shift 2 ;;
         --target-galaxies|--target_galaxies)
@@ -204,23 +206,32 @@ if [ ! -d "$search_dir" ]; then
     exit 1
 fi
 
-case "$arm" in
-    baseline|no_global_state|no_verdict_gate|single_agent) ;;
-    *)
-        echo "Error: invalid --arm value: $arm (expected: baseline | no_global_state | no_verdict_gate | single_agent)"
-        exit 1 ;;
-esac
+# Generator: empty = engine default (mcts); otherwise must be vlm|mcts.
+gen_resolved="mcts"
+if [ -n "$generator" ]; then
+    case "$generator" in
+        mcts|vlm) gen_resolved="$generator" ;;
+        *)
+            echo "Error: invalid --generator value: $generator (expected: mcts | vlm)"
+            exit 1 ;;
+    esac
+fi
 
-if ! [[ "$beam_width" =~ ^[1-9][0-9]*$ ]]; then
-    echo "Error: --beam-width must be a positive integer, got: $beam_width"
+for v in "$n_max" "$stagnation_max" "$beam_width"; do
+    if ! [[ "$v" =~ ^[0-9]+$ ]]; then
+        echo "Error: --n-max / --stagnation-max / --beam-width must be non-negative integers, got: $v"
+        exit 1
+    fi
+done
+
+if [ -n "$prompt_extra_file" ] && [ ! -f "$prompt_extra_file" ]; then
+    echo "Error: --prompt-extra-file not found: $prompt_extra_file"
     exit 1
 fi
 
-if [ -n "$prompt_extra_file" ]; then
-    if [ ! -f "$prompt_extra_file" ]; then
-        echo "Error: --prompt-extra-file not found: $prompt_extra_file"
-        exit 1
-    fi
+if [ -n "$settings_file" ] && [ ! -f "$settings_file" ]; then
+    echo "Error: --settings file not found: $settings_file"
+    exit 1
 fi
 
 search_dir=${search_dir%/}
@@ -239,7 +250,9 @@ for _ in 1 2 3; do
 done
 
 # MCP config resolution: explicit --mcp-config > <project_root>/.mcp.json >
-# newest mcp-local-*.json in the project root > error.
+# newest mcp-local-*.json in the project root > error. The resolved file is
+# JSON-validated before the first launch (a stale/syntactically broken
+# mcp-local-*.json otherwise fails every launch with an opaque claude error).
 if [ -z "$mcp_config" ]; then
     if [ -f "${project_root}/.mcp.json" ]; then
         mcp_config="${project_root}/.mcp.json"
@@ -254,6 +267,12 @@ if [ -z "$mcp_config" ] || [ ! -f "$mcp_config" ]; then
     exit 1
 fi
 
+if ! python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$mcp_config" 2>/dev/null; then
+    echo "Error: MCP config is not valid JSON: $mcp_config"
+    echo "Fix the file or pass a different one via --mcp-config."
+    exit 1
+fi
+
 prompt_template="${project_root}/src/prompts/workflow_galfit.md"
 if [ ! -f "$prompt_template" ]; then
     echo "Error: workflow prompt not found: $prompt_template"
@@ -261,24 +280,19 @@ if [ ! -f "$prompt_template" ]; then
 fi
 
 # ---------------- Prompt note construction ----------------
-# Plain bash strings passed to python via argv (never f-string-interpolated),
-# so the literal braces inside the JSON snippets survive intact.
-arm_note=""
-case "$arm" in
-    baseline)
-        arm_note="" ;;
-    no_global_state)
-        arm_note='Note: when calling beam_init, pass the parameter ablations_json={"no_global_state": true}.' ;;
-    no_verdict_gate)
-        arm_note='Note: when calling beam_init, pass the parameter ablations_json={"no_verdict_gate": true}.' ;;
-    single_agent)
-        arm_note='Note: when calling beam_init, pass the parameter ablations_json={"single_agent": true}. During the iterative fitting, after each beam_record_fit call do NOT call survey_round; perform the perception and candidate generation yourself instead: (a) read the comparison PNG, the summary file and the galfit.NN file of the current round yourself; (b) following the same JSON contract as the surveyor, author the physicality verdict and the generated candidates yourself: {"physicality_verdict": {...}, "candidates": [...]}; (c) call beam_enqueue_candidates(galaxy_dir, response_json, state_label) and pass its validation in one go, or, on an E_SCHEMA validation failure, read the returned issues, fix them yourself and call again. All other conventions remain unchanged.' ;;
-esac
-
-# Beam-width note: injected only when --beam-width is given explicitly.
-beam_width_note=""
-if [ "$beam_width_explicit" = true ]; then
-    beam_width_note="Note: when calling beam_init, pass beam_width=${beam_width}."
+# beam_init note: pin the resolved run configuration explicitly. The engine
+# defaults (mcts / 15 / 3 / 5) are injected for the generator only when the
+# user selected it explicitly; budget/stagnation/width entries appear only
+# when non-zero (0 = engine default, nothing to pin). Values are quoted so
+# the agent passes them verbatim.
+init_note="Note: when calling beam_init, pass candidate_generator=\"${gen_resolved}\""
+[ "$n_max" -gt 0 ]           && init_note="${init_note}, n_max=${n_max}"
+[ "$stagnation_max" -gt 0 ]  && init_note="${init_note}, stagnation_max=${stagnation_max}"
+[ "$beam_width" -gt 0 ]      && init_note="${init_note}, beam_width=${beam_width}"
+if [ "$gen_resolved" = "vlm" ]; then
+    init_note="${init_note}. Under this vlm generator the loop uses survey_round (including the round-0 opening with the rendered original image) and the stagnation stop is active — raise stagnation_max proportionally for long runs."
+else
+    init_note="${init_note}. Under this mcts generator the loop uses mcts_round everywhere survey_round is named in the workflow (including the round-0 opening — no image is read) and the stagnation stop is disabled."
 fi
 
 extra_note=""
@@ -287,26 +301,38 @@ if [ -n "$prompt_extra_file" ]; then
 fi
 
 # Join the non-empty fragments with newlines.
-prompt_note=""
-for part in "$arm_note" "$beam_width_note" "$extra_note"; do
-    if [ -n "$part" ]; then
-        if [ -z "$prompt_note" ]; then
-            prompt_note="$part"
-        else
-            prompt_note="${prompt_note}"$'\n'"${part}"
-        fi
-    fi
-done
+prompt_note="$init_note"
+if [ -n "$extra_note" ]; then
+    prompt_note="${prompt_note}"$'\n'"${extra_note}"
+fi
+
+# Session-ledger config key: generator + explicit budget/stagnation/width.
+# Sessions are NEVER resumed across different configurations.
+cfg_key="$gen_resolved"
+[ "$n_max" -gt 0 ]          && cfg_key="${cfg_key}-n${n_max}"
+[ "$stagnation_max" -gt 0 ] && cfg_key="${cfg_key}-s${stagnation_max}"
+[ "$beam_width" -gt 0 ]     && cfg_key="${cfg_key}-w${beam_width}"
 
 echo "Single-band batch fitting configuration:"
 echo "  Search dir: $search_dir"
-echo "  Arm: $arm"
-if [ "$beam_width_explicit" = true ]; then
-    echo "  Beam width: ${beam_width} (injected into prompt)"
+echo "  Generator: $gen_resolved (engine default: mcts)"
+if [ "$n_max" -gt 0 ]; then
+    echo "  N_max: $n_max (injected into prompt)"
 else
-    echo "  Beam width: ${beam_width} (default, not injected into prompt)"
+    echo "  N_max: engine default 15 (+1 reserved F1 fit)"
+fi
+if [ "$stagnation_max" -gt 0 ]; then
+    echo "  Stagnation max: $stagnation_max (injected into prompt)"
+else
+    echo "  Stagnation max: engine default 3 (disabled under mcts)"
+fi
+if [ "$beam_width" -gt 0 ]; then
+    echo "  Beam width: $beam_width (injected into prompt)"
+else
+    echo "  Beam width: engine default 5"
 fi
 [ -n "$prompt_extra_file" ] && echo "  Extra instructions file: $prompt_extra_file"
+[ -n "$settings_file" ]     && echo "  Claude settings file: $settings_file"
 echo "  MCP config: $mcp_config"
 echo "  GPU: $gpu (CUDA_VISIBLE_DEVICES)"
 echo "  Model: $model"
@@ -318,12 +344,12 @@ echo "  On exhausted rate-limit retries: $([ "$continue_on_limit" = true ] && ec
 echo "  Force re-run: $force"
 echo ""
 
-# Session ledger (TSV), keyed by galaxy x arm so sessions are never resumed
-# across different experimental arms. Rows in the legacy 4-column format
-# (no arm column) are safely ignored by the resume lookup below.
+# Session ledger (TSV), keyed by galaxy x config so sessions are never
+# resumed across different run configurations. Rows in legacy formats
+# (different column count / old arm values) simply never match the lookup.
 mapping_file="${search_dir}/session_mapping.tsv"
 if [ ! -s "$mapping_file" ]; then
-    echo -e "galaxy\tarm\tsession_id\tattempts\tstatus\tlog_file" > "$mapping_file"
+    echo -e "galaxy\tcfg\tsession_id\tattempts\tstatus\tlog_file" > "$mapping_file"
 fi
 
 completed=0
@@ -401,7 +427,7 @@ for d in "$search_dir"/*/; do
     fi
 
     echo "================================================"
-    echo "Starting single-band fit: $dir_name [arm=$arm]"
+    echo "Starting single-band fit: $dir_name [cfg=$cfg_key]"
     echo "================================================"
 
     # Locate the input .feedme (prefer one without an _iter suffix).
@@ -411,17 +437,19 @@ for d in "$search_dir"/*/; do
     fi
     feedme_base=$(basename "$feedme_file")
 
-    # Build the fitting prompt from workflow_galfit.md. The note is assembled
-    # on the bash side and passed as the 4th argv — python performs no
-    # f-string interpolation on it, so literal braces survive intact.
-    # The base argument is English and instructs the agent to write all
-    # outputs in English (the workflow template itself may be in another
-    # language).
-    prompt=$(python3 - "$prompt_template" "$dir_name" "$feedme_base" "$prompt_note" <<'PY'
+    # Build the fitting prompt from workflow_galfit.md. All four placeholders
+    # are rendered with plain str.replace (the same mechanism as the MCP
+    # prompt path, src/prompts/__init__.py) so the workflow's Run
+    # configuration section carries the concrete values; JSON braces in the
+    # template are untouched. The base argument is English and instructs the
+    # agent to write all outputs in English.
+    prompt=$(python3 - "$prompt_template" "$dir_name" "$feedme_base" \
+                     "$gen_resolved" "$n_max" "$stagnation_max" "$prompt_note" <<'PY'
 from pathlib import Path
 import sys
 
-template_path, galaxy_dir, feedme_base, note = sys.argv[1:5]
+(template_path, galaxy_dir, feedme_base,
+ gen, n_max, stag_max, note) = sys.argv[1:8]
 template = Path(template_path).read_text()
 argument = (
     f"Fully automatically analyze and fit the galaxy in directory {galaxy_dir}.\n"
@@ -430,21 +458,27 @@ argument = (
 )
 if note:
     argument = argument + "\n" + note
-print(template.replace("{argument}", argument))
+# Plain sequential replace (NOT str.format): literal braces in the template
+# (JSON snippets) must survive intact — mirrors _read_prompt_and_render.
+prompt = template.replace("{argument}", argument)
+prompt = prompt.replace("{candidate_generator}", gen)
+prompt = prompt.replace("{n_max}", n_max)
+prompt = prompt.replace("{stagnation_max}", stag_max)
+print(prompt)
 PY
 )
 
     # Cross-restart resume: use the latest session recorded for this galaxy
-    # under the SAME arm. --force always starts a fresh session.
+    # under the SAME configuration. --force always starts a fresh session.
     existing_sid=""
     if [ "$force" = false ]; then
-        existing_sid=$(awk -F'\t' -v g="$galaxy_name" -v a="$arm" \
-            '$1==g && $2==a {sid=$3} END{print sid}' "$mapping_file" 2>/dev/null)
+        existing_sid=$(awk -F'\t' -v g="$galaxy_name" -v c="$cfg_key" \
+            '$1==g && $2==c {sid=$3} END{print sid}' "$mapping_file" 2>/dev/null)
     fi
     if [[ -n "$existing_sid" ]]; then
         session_id="$existing_sid"
         is_resume=true
-        echo "Found a same-arm session, resuming with --resume: $session_id"
+        echo "Found a same-config session, resuming with --resume: $session_id"
     else
         session_id=$(uuidgen 2>/dev/null || python3 -c "import uuid; print(uuid.uuid4())")
         if [ -z "$session_id" ]; then
@@ -470,7 +504,7 @@ PY
         result_json="${dir_name}/${galaxy_name}_${session_id}_attempt${attempt}.json"
         last_log="$log_file"
 
-        echo "[Attempt $attempt] galaxy: $galaxy_name | arm: $arm | session: $session_id | rl-rests: $rl_rests/$max_retries | log: $log_file"
+        echo "[Attempt $attempt] galaxy: $galaxy_name | cfg: $cfg_key | session: $session_id | rl-rests: $rl_rests/$max_retries | log: $log_file"
 
         # Pre-create the log files to avoid a tail race.
         : > "$log_file"
@@ -497,6 +531,7 @@ PY
         else
             claude_args+=(--resume "$session_id")
         fi
+        [ -n "$settings_file" ]  && claude_args+=(--settings "$settings_file")
         [ -n "$fallback_model" ] && claude_args+=(--fallback-model "$fallback_model")
         [ -n "$max_budget" ]     && claude_args+=(--max-budget-usd "$max_budget")
 
@@ -568,7 +603,7 @@ PY
                 fi
                 # Record the mapping row before aborting, so a restart can
                 # locate and resume this galaxy.
-                echo -e "${galaxy_name}\t${arm}\t${session_id}\t${attempt}\t${galaxy_failed_reason}\t${last_log}" >> "$mapping_file"
+                echo -e "${galaxy_name}\t${cfg_key}\t${session_id}\t${attempt}\t${galaxy_failed_reason}\t${last_log}" >> "$mapping_file"
                 exit 1
             fi
             rl_rests=$((rl_rests + 1))
@@ -616,10 +651,10 @@ PY
         break
     done
 
-    # Record the session mapping (with arm and outcome status).
+    # Record the session mapping (with config key and outcome status).
     status_col="${galaxy_failed_reason:-ok}"
     [ "$galaxy_done" = true ] && status_col="ok"
-    echo -e "${galaxy_name}\t${arm}\t${session_id}\t${attempt}\t${status_col}\t${last_log}" >> "$mapping_file"
+    echo -e "${galaxy_name}\t${cfg_key}\t${session_id}\t${attempt}\t${status_col}\t${last_log}" >> "$mapping_file"
 
     if [ "$galaxy_done" = true ]; then
         echo "Galaxy $dir_name completed. Log: $last_log"
@@ -627,7 +662,7 @@ PY
     else
         echo "Galaxy $dir_name incomplete (reason: ${galaxy_failed_reason:-unknown}). Log: $last_log"
         failed=$((failed + 1))
-        failed_summary="${failed_summary}  - ${galaxy_name} [${arm}] ${galaxy_failed_reason:-unknown}\n"
+        failed_summary="${failed_summary}  - ${galaxy_name} [${cfg_key}] ${galaxy_failed_reason:-unknown}\n"
     fi
 done
 

@@ -68,7 +68,27 @@ STAGNATION_MAX = 3  # 2026-10-10: 2 -> 3 (user call: at 2 the stop fired before 
 # same-inventory dedup with physically meaningful
 # bins (PA 4x45deg, Re factor-2, q/n bands) instead of arbitrary counts.
 # The 2026-10-14 per-combo 2 -> 3 change is hereby superseded.
+# 2026-12-01: the caps became DYNAMIC diversity shares of the run budget —
+# a stays 2 (singlesersic is a terminal regime, not an exploration family),
+# b/c take floor(0.6·N_max) / floor(0.8·N_max) via class_caps_for(). N_max
+# remains the sole hard total-fits ceiling; the caps only bound how much of
+# it one skeleton family may eat (diversity), so they scale with the budget
+# instead of binding earlier the longer the run is allowed to go.
+# CLASS_CAPS is the legacy default at N_max=7 (int(0.6*7)=4, int(0.8*7)=5)
+# and the fallback for pre-dynamic graphs whose meta lacks "class_caps".
 CLASS_CAPS = {"a": 2, "b": 4, "c": 5}
+
+
+def class_caps_for(n_max: int) -> dict:
+    """Dynamic skeleton-class caps from the run budget: {"a": 2,
+    "b": int(0.6·N_max), "c": int(0.8·N_max)}. Exact integer arithmetic
+    (6n//10, 8n//10) avoids float-truncation surprises while remaining
+    identical to int(0.6·N)/int(0.8·N); at N_max=7 it reproduces the legacy
+    CLASS_CAPS {a:2, b:4, c:5} exactly."""
+    n = max(int(n_max), 1)
+    return {"a": 2, "b": (6 * n) // 10, "c": (8 * n) // 10}
+
+
 REFUTE_DBIC = 10.0
 # verifier-FAIL repair budget: bounded grant, cumulative cap (fits)
 REPAIR_BUDGET_CAP = 4
@@ -130,6 +150,7 @@ class BeamGraph:
         if generator not in ("vlm", "mcts"):
             raise ValueError(
                 f"candidate_generator must be 'vlm' or 'mcts', got {candidate_generator!r}")
+        n_max_resolved = int(n_max) if n_max else N_MAX
         g = nx.DiGraph()
         g.graph["schema_version"] = SCHEMA_VERSION
         g.graph["meta"] = {
@@ -141,9 +162,9 @@ class BeamGraph:
             "a_psf_px2": a_psf_px2,
             "q_iso_outer": q_iso_outer,
             "W": int(beam_width) if beam_width else BEAM_WIDTH,
-            "N_max": int(n_max) if n_max else N_MAX,
+            "N_max": n_max_resolved,
             "stagnation_max": int(stagnation_max) if stagnation_max else STAGNATION_MAX,
-            "class_caps": dict(CLASS_CAPS),
+            "class_caps": class_caps_for(n_max_resolved),
         }
         g.graph["stage1"] = stage1 or {}
         g.graph["temporary_constraints"] = temporary_constraints or []

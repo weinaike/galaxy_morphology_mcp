@@ -726,6 +726,9 @@ def enumerate_candidates(graph, state_label: str, is_opening: bool) -> list:
     inv = state.get("inventory", [])
     is_root_opening = is_opening
     combo_counts = graph.combo_counts()
+    from beam.graph import CLASS_CAPS
+    class_caps = dict((graph.g.graph.get("meta", {}) or {}).get("class_caps")
+                      or CLASS_CAPS)
     refuted = graph.g.graph.get("refuted_hypotheses", [])
     temp = graph.g.graph.get("temporary_constraints", [])
     ledger = graph.input_ledger_signatures()
@@ -747,7 +750,8 @@ def enumerate_candidates(graph, state_label: str, is_opening: bool) -> list:
                 cand, inv, combo_counts, 0, depth, refuted, temp, ledger,
                 stage1_bar_pa=stage1_bar_pa,
                 is_root_opening=is_root_opening,
-                central_spike_evidence=False)
+                central_spike_evidence=False,
+                class_caps=class_caps)
             bad = [i for i in issues if i.severity == "error"]
         if bad:
             graph.log_decision({

@@ -210,6 +210,11 @@ def ingest(graph, candidates: list[Candidate], session_id: str, parent_label: st
     from beam.cells import (CellLedger, cells_of, primitives_carry_f1,
                             skeleton_class)
     from beam.graph import CLASS_CAPS
+    # caps are dynamic diversity shares of N_max (2026-12-01) — read the
+    # per-run values persisted in graph meta; the constant is the fallback
+    # for pre-dynamic graphs whose meta lacks the key.
+    class_caps = dict((graph.g.graph.get("meta", {}) or {}).get("class_caps")
+                      or CLASS_CAPS)
     cell_ledger = CellLedger.from_graph(graph)
     cls_counts = graph.class_attempt_counts()
     parent = graph.state(parent_label)
@@ -294,14 +299,15 @@ def ingest(graph, candidates: list[Candidate], session_id: str, parent_label: st
         # ---- R0 (2026-10-17 finalized scheme): skeleton-class caps replace
         # the retired per-combo cap (the CELL filter moved below the code
         # flags — floors are exempt from it).
-        # Class cap: skeleton-family budget a=2 / b=4 / c=5
+        # Class cap: skeleton-family diversity budget — meta-driven
+        # (a=2; b/c = int(0.6/0.8 · N_max), legacy 2/4/5 at N_max=7)
         cls = skeleton_class(hypo)
-        if cls_counts.get(cls, 0) >= CLASS_CAPS[cls]:
+        if cls_counts.get(cls, 0) >= class_caps[cls]:
             result.discarded.append({"reason": "CLASS_CAP", "class": cls,
                                      "tag": cand.expected_behavior_tag})
             graph.log_decision({"kind": "enqueue-discard", "session": session_id,
                                 "reason": f"CLASS_CAP: class {cls} exhausted "
-                                          f"{CLASS_CAPS[cls]} attempts",
+                                          f"{class_caps[cls]} attempts",
                                 "tag": cand.expected_behavior_tag})
             continue
 

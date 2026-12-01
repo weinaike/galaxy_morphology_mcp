@@ -76,6 +76,39 @@ def test_init_beam_params_persist(galaxy):
     assert "ablations" not in snap
 
 
+def test_class_caps_dynamic_from_n_max(galaxy):
+    """2026-12-01: skeleton-class caps are diversity shares of N_max —
+    a fixed at 2, b/c = int(0.6·N)/int(0.8·N), persisted in meta; the
+    default N_max=7 reproduces the legacy {a:2, b:4, c:5} exactly."""
+    g = BeamGraph.init(str(galaxy), str(galaxy / "_iter1.feedme"), stage1={},
+                       n_max=30)
+    assert g.g.graph["meta"]["class_caps"] == {"a": 2, "b": 18, "c": 24}
+    assert g.snapshot()["config"]["class_caps"] == {"a": 2, "b": 18, "c": 24}
+
+    # default budget: legacy caps, bit-identical behaviour
+    g_def = BeamGraph.init(str(galaxy), str(galaxy / "_iter1.feedme"), stage1={})
+    assert g_def.g.graph["meta"]["class_caps"] == {"a": 2, "b": 4, "c": 5}
+
+    # survival across persistence
+    g2 = BeamGraph.load(str(galaxy))
+    assert g2.g.graph["meta"]["class_caps"] == {"a": 2, "b": 4, "c": 5}
+
+
+def test_class_caps_for_unit():
+    """class_caps_for: exact shares, legacy regression at 7, mid budgets."""
+    from beam.graph import class_caps_for
+    assert class_caps_for(7) == {"a": 2, "b": 4, "c": 5}
+    assert class_caps_for(30) == {"a": 2, "b": 18, "c": 24}
+    assert class_caps_for(15) == {"a": 2, "b": 9, "c": 12}
+    assert class_caps_for(1) == {"a": 2, "b": 0, "c": 0}
+    # never negative / never above the N_max share on any input
+    for n in range(1, 51):
+        caps = class_caps_for(n)
+        assert caps["a"] == 2
+        assert caps["b"] == int(0.6 * n)
+        assert caps["c"] == int(0.8 * n)
+
+
 def test_snapshot_config_defaults(galaxy):
     g = _init(galaxy)
     snap = g.snapshot()

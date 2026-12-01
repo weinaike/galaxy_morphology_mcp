@@ -294,7 +294,8 @@ def validate_candidate(cand: Candidate, parent_inventory: list[dict],
                        ledger_signatures: list[dict],
                        stage1_bar_pa: float | None = None,
                        is_root_opening: bool = False,
-                       central_spike_evidence: bool = False) -> list[Issue]:
+                       central_spike_evidence: bool = False,
+                       class_caps: dict | None = None) -> list[Issue]:
     """Validate one candidate against the solution space + graph state."""
     from beam.signature import (
         apply_primitives_to_inventory,
@@ -680,11 +681,12 @@ def validate_candidate(cand: Candidate, parent_inventory: list[dict],
     combo = combo_identity(hypo)
     from beam.cells import skeleton_class
     from beam.graph import CLASS_CAPS
+    caps = class_caps or CLASS_CAPS  # meta-driven dynamic caps; constant = fallback
     cls = skeleton_class(hypo)
-    if combo_counts.get(combo, 0) >= CLASS_CAPS[cls]:
+    if combo_counts.get(combo, 0) >= caps[cls]:
         issues.append(Issue("E_CLASS_CAP",
                             f"skeleton class '{cls}' ({combo}) has exhausted its "
-                            f"{CLASS_CAPS[cls]} attempts — diversify toward a "
+                            f"{caps[cls]} attempts — diversify toward a "
                             "different family",
                             action_id=aid))
 
@@ -1074,7 +1076,10 @@ def validate_survey(resp: SurveyResponse, graph, state_label: str,
         except OSError:
             parent_has_f1 = False
     combo_counts = graph.combo_counts()
-    cap = 0  # placeholder — the class-cap check reads CLASS_CAPS directly
+    cap = 0  # placeholder — the class-cap check reads the caps dict below
+    from beam.graph import CLASS_CAPS
+    class_caps = dict((graph.g.graph.get("meta", {}) or {}).get("class_caps")
+                      or CLASS_CAPS)
     refuted = graph.g.graph.get("refuted_hypotheses", [])
     temp = graph.g.graph.get("temporary_constraints", [])
     ledger = graph.input_ledger_signatures()
@@ -1090,7 +1095,8 @@ def validate_survey(resp: SurveyResponse, graph, state_label: str,
             cand, parent_inventory, combo_counts, cap, depth, refuted, temp, ledger,
             stage1_bar_pa=stage1_bar_pa,
             is_root_opening=is_root_opening,
-            central_spike_evidence=central_spike_evidence))
+            central_spike_evidence=central_spike_evidence,
+            class_caps=class_caps))
         if parent_has_f1 and any(
                 p.get("f1") for p in cand.to_plain_primitives()):
             issues.append(Issue("E_F1_MULTIPLICITY",

@@ -643,12 +643,15 @@ def _apply_candidate_mb(graph, action_id: str, rec: dict, parent: dict,
                                         bands_meta)
             from beam.cells import CellLedger, skeleton_class
             from beam.graph import CLASS_CAPS
+            # meta-driven dynamic caps (2026-12-01); constant = legacy fallback
+            class_caps = dict((graph.g.graph.get("meta", {}) or {})
+                              .get("class_caps") or CLASS_CAPS)
 
             cls = skeleton_class(hypo)
-            if graph.class_attempt_counts().get(cls, 0) >= CLASS_CAPS[cls]:
+            if graph.class_attempt_counts().get(cls, 0) >= class_caps[cls]:
                 graph.mark_discarded(
                     action_id,
-                    f"CLASS_EXHAUSTED: class {cls} reached {CLASS_CAPS[cls]} "
+                    f"CLASS_EXHAUSTED: class {cls} reached {class_caps[cls]} "
                     f"attempts (apply-time R0 re-check)")
                 graph.log_decision({"kind": "class-cap-discard",
                                     "action_id": action_id, "class": cls,
@@ -793,11 +796,14 @@ def apply_candidate(
             from beam.cells import (CellLedger, primitives_carry_f1,
                                     skeleton_class)
             from beam.graph import CLASS_CAPS
+            # meta-driven dynamic caps (2026-12-01); constant = legacy fallback
+            class_caps = dict((graph.g.graph.get("meta", {}) or {})
+                              .get("class_caps") or CLASS_CAPS)
             cls = skeleton_class(hypo_inv)
-            if graph.class_attempt_counts().get(cls, 0) >= CLASS_CAPS[cls]:
+            if graph.class_attempt_counts().get(cls, 0) >= class_caps[cls]:
                 graph.mark_discarded(
                     action_id,
-                    f"CLASS_EXHAUSTED: class {cls} reached {CLASS_CAPS[cls]} "
+                    f"CLASS_EXHAUSTED: class {cls} reached {class_caps[cls]} "
                     f"attempts (apply-time R0 re-check)")
                 graph.log_decision({"kind": "class-cap-discard",
                                     "action_id": action_id, "class": cls,

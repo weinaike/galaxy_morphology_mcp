@@ -34,6 +34,7 @@ def _mb_graph(tmp_path, test_data_dir, recorded=True):
     shutil.copy(test_data_dir / "mb" / "mb_root.lyric", gdir / "obj.lyric")
     graph = BeamGraph.init(str(gdir), str(gdir / "obj.lyric"),
                            stage1={"morphology": "edge-on disk"},
+                           candidate_generator="vlm",
                            mode="galfits")
     graph.g.graph["meta"]["bands"] = BM
     if recorded:
@@ -173,7 +174,8 @@ def test_full_opening_round_mb_mocked_vlm(tmp_path, test_data_dir, monkeypatch):
     shutil.copy(test_data_dir / "mb" / "mb_root.lyric", gdir / "obj.lyric")
     graph = BeamGraph.init(str(gdir), str(gdir / "obj.lyric"),
                            stage1={"morphology": "spiral with bar-like "
-                                                 "centre"}, mode="galfits")
+                                                 "centre"},
+                           candidate_generator="vlm", mode="galfits")
     graph.g.graph["meta"]["bands"] = BM
     graph.commit()
     opening_png = tmp_path / "opening.png"

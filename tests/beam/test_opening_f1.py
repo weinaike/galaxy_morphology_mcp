@@ -148,7 +148,8 @@ def test_opening_round_vlm_authored_end_to_end(tmp_path, test_data_dir, monkeypa
     shutil.copy(test_data_dir / "NGC1097_sersic.feedme", gdir / "root.feedme")
     (gdir / "orig.png").write_bytes(b"\x89PNG\r\n\x1a\n stub")
 
-    r = beam_init(str(gdir), str(gdir / "root.feedme"))
+    r = beam_init(str(gdir), str(gdir / "root.feedme"),
+                  candidate_generator="vlm")
     assert r["status"] == "success", r.get("error")
 
     def fake_dispatch(system_prompt, turns, image_path):

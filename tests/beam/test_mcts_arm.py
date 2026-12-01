@@ -369,11 +369,31 @@ def test_mcts_round_requires_the_generator(tmp_path, test_data_dir):
     gdir = tmp_path / "MCTS_VLM"
     gdir.mkdir()
     shutil.copy(test_data_dir / "NGC1097_sersic.feedme", gdir / "root.feedme")
-    r = beam_init(str(gdir), str(gdir / "root.feedme"))
+    r = beam_init(str(gdir), str(gdir / "root.feedme"),
+                  candidate_generator="vlm")
     assert r["config"]["candidate_generator"] == "vlm"
     out = mcts_round(str(gdir), state_label="A.0")
     assert out["status"] == "failure" and "E_GENERATOR" in out["error"]
     assert "survey_round" in out["error"]
+
+
+def test_beam_init_default_generator_is_mcts(tmp_path, test_data_dir):
+    """2026-12-01: the engine default generator is mcts (token-free)."""
+    from beam.tools import beam_init
+
+    gdir = tmp_path / "MCTS_DEF"
+    gdir.mkdir()
+    shutil.copy(test_data_dir / "NGC1097_sersic.feedme", gdir / "root.feedme")
+    r = beam_init(str(gdir), str(gdir / "root.feedme"))
+    assert r["config"]["candidate_generator"] == "mcts"
+    # empty string resolves to the same default
+    gdir2 = tmp_path / "MCTS_DEF_EMPTY"
+    gdir2.mkdir()
+    shutil.copy(test_data_dir / "NGC1097_sersic.feedme",
+                gdir2 / "root.feedme")
+    r2 = beam_init(str(gdir2), str(gdir2 / "root.feedme"),
+                   candidate_generator="")
+    assert r2["config"]["candidate_generator"] == "mcts"
 
 
 def test_beam_init_rejects_unknown_generator(tmp_path, test_data_dir):

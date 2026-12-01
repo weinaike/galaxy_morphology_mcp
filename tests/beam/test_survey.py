@@ -43,7 +43,8 @@ def galaxy(tmp_path, test_data_dir):
     shutil.copy(test_data_dir / "NGC1097_comparison.png", gdir / "cmp.png")
     shutil.copy(test_data_dir / "NGC1097_summary.md", gdir / "summary.md")
     graph = BeamGraph.init(str(gdir), str(gdir / "_iter1.feedme"),
-                           stage1={"morphology": "barred spiral"})
+                           stage1={"morphology": "barred spiral"},
+                           candidate_generator="vlm")
     label = graph.record_fit({
         "input_param_file": str(gdir / "_iter1.feedme"),
         "output_param_file": str(gdir / "galfit.01"),
@@ -160,7 +161,8 @@ def test_survey_round_agn_admission_warn_not_block(tmp_path, test_data_dir,
     shutil.copy(test_data_dir / "NGC1097_comparison.png", gdir / "cmp.png")
     shutil.copy(test_data_dir / "NGC1097_summary.md", gdir / "summary.md")
     graph = BeamGraph.init(str(gdir), str(gdir / "_iter1.feedme"),
-                           stage1={"morphology": "barred spiral"})
+                           stage1={"morphology": "barred spiral"},
+                           candidate_generator="vlm")
     label = graph.record_fit({
         "input_param_file": str(gdir / "_iter1.feedme"),
         "output_param_file": str(gdir / "galfit.01"),

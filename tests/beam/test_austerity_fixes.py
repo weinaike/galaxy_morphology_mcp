@@ -56,7 +56,8 @@ def test_every_fit_counts_toward_budget(tmp_path, test_data_dir):
     c = g.counters()
     assert c.get("n_sub_converged") is None
     assert c.get("n_executed") == 3                      # every fit counts
-    assert g.budget_left() == 4
+    from beam.graph import N_MAX
+    assert g.budget_left() == N_MAX - 3                  # default budget minus the 3 fits
     term = g.termination_check()
     assert "sub_converged_limit" not in term["conditions"]
 

@@ -46,7 +46,8 @@ def galaxy(tmp_path, test_data_dir):
     shutil.copy(test_data_dir / "NGC1097_comparison.png", gdir / "cmp.png")
     shutil.copy(test_data_dir / "NGC1097_summary.md", gdir / "summary.md")
     r = beam_init(str(gdir), str(gdir / "_iter1.feedme"),
-                  stage1_morphology="barred spiral")
+                  stage1_morphology="barred spiral",
+                  candidate_generator="vlm")
     assert r["status"] == "success"
     (gdir / "archives" / "x").mkdir(parents=True)   # record fail-fast: paths must exist
     (gdir / "archives" / "x" / "round_status.json").write_text("{}")

@@ -241,12 +241,15 @@ def test_class_cap_still_discards(mini_graph):
     from beam.graph import CLASS_CAPS
     inv = graph.state(label).get("inventory") or []
     cls = skeleton_class(inv)
-    graph.g.graph["meta"].setdefault("class_caps", dict(CLASS_CAPS))
+    # the caps the gate actually enforces: the dynamic meta values
+    # (fallback for a legacy graph without the key)
+    caps = dict(graph.g.graph["meta"].setdefault(
+        "class_caps", dict(CLASS_CAPS)))
     # burn the class budget by faking executed attempts
     graph.g.add_node("Z.99", label="Z.99", global_iter_id=99, parent=label,
                      inventory=inv, metrics={"bic_eff": 1.0}, combo_key="k",
                      depth=1, artifacts={})
-    for _ in range(CLASS_CAPS[cls]):
+    for _ in range(caps[cls]):
         graph.g.add_node(f"Z.{100 + _}", label=f"Z.{100 + _}",
                          global_iter_id=101 + _, parent=label,
                          inventory=inv, metrics={"bic_eff": 1.0},

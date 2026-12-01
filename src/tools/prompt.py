@@ -114,10 +114,11 @@ workflow_galfit = _make_templated_prompt(
         "Single-band galaxy morphology fitting workflow: "
         "`workflow_galfit <feedme_file> [candidate_generator=vlm|mcts] "
         "[n_max=<fits>] [stagnation_max=<rounds>]` — candidate_generator "
-        "selects the candidate source (vlm = VLM surveyor, costs tokens; "
-        "mcts = token-free scripted enumerator + PUCT), n_max sets the fit "
-        "budget (default 7), stagnation_max the early-stop threshold "
-        "(default 3; raise it for long vlm runs, ignored under mcts)."
+        "selects the candidate source (default mcts = token-free scripted "
+        "enumerator + PUCT; vlm = VLM surveyor, costs tokens), n_max sets "
+        "the fit budget (default 15), stagnation_max the early-stop "
+        "threshold (default 3; raise it for long vlm runs, ignored under "
+        "mcts)."
     ),
     md_file="workflow_galfit.md",
     params={"argument": _REQUIRED,
@@ -134,10 +135,11 @@ workflow_galfits = _make_templated_prompt(
         "three-phase diagnosis logic and SED modelling. "
         "`workflow_galfits <lyric_file> [candidate_generator=vlm|mcts] "
         "[n_max=<fits>] [stagnation_max=<rounds>]` — candidate_generator "
-        "selects the candidate source (vlm = VLM surveyor, costs tokens; "
-        "mcts = token-free scripted enumerator + PUCT), n_max sets the fit "
-        "budget (default 7), stagnation_max the early-stop threshold "
-        "(default 3; raise it for long vlm runs, ignored under mcts)."
+        "selects the candidate source (default mcts = token-free scripted "
+        "enumerator + PUCT; vlm = VLM surveyor, costs tokens), n_max sets "
+        "the fit budget (default 15), stagnation_max the early-stop "
+        "threshold (default 3; raise it for long vlm runs, ignored under "
+        "mcts)."
     ),
     md_file="workflow_galfits.md",
     params={"argument": _REQUIRED,

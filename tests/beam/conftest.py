@@ -16,7 +16,8 @@ def mini_graph(tmp_path, test_data_dir):
     out = gdir / "galfit.01"
     shutil.copy(test_data_dir / "NGC1097_sersic.feedme", feedme)
     shutil.copy(test_data_dir / "NGC1097_clean_sersic.07", out)
-    graph = BeamGraph.init(str(gdir), str(feedme), stage1={"morphology": "test"})
+    graph = BeamGraph.init(str(gdir), str(feedme), stage1={"morphology": "test"},
+                           candidate_generator="vlm")
     label = graph.record_fit({
         "input_param_file": str(feedme),
         "output_param_file": str(out),

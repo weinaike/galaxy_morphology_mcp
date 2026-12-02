@@ -1,7 +1,7 @@
 # workflow_galfit_s1 — 专家指导的单波段星系 Beam Search 拟合工作流
 
 要求严格遵循工作流开展星系拟合分析工作。
-本 workflow 在 **beam search 引擎**上执行（束宽 W=5、预算 N_max=7+1 次保留 F1 仲裁、格子去重、class 配额——引擎机制由代码执行，agent 不得手工模拟）；专家提供的成分组合 T 作为**搜索空间约束**注入引擎，替代旧版"每轮贪心 +1 成分"的推进方式。
+本 workflow 在 **beam search 引擎**上执行（束宽 W=5、预算 N_max=10+1 次保留 F1 仲裁、格子去重、class 配额——引擎机制由代码执行，agent 不得手工模拟）；专家提供的成分组合 T 作为**搜索空间约束**注入引擎，替代旧版"每轮贪心 +1 成分"的推进方式。N_max=10 为 2026-11-30 专家批准上调（原 7），仅适用于 KILOGAS_161 这批（在 beam_init 显式传 n_max=10），其它工程仍按引擎默认。
 图像分析与拟合执行只能使用 galmcp 中的工具。严禁使用 4_5v_mcp 的相关工具。
 系统规定的规范（CLAUDE.md 的解空间定义、`.cons` 规范、锁定准则）是你需要遵循的，严禁私自更改。
 
@@ -36,7 +36,7 @@
 * **查看星系目录：** 确认所需的文件是存在的，包括 FITS 图像、掩膜文件、背景估计文件、feedme 文件等。
 * **解析 T：** 按上面的翻译规则解析 `{expert_components}`，得到目标槽位集合 T 与候选模型映射；同时确定**禁用清单 F = 解空间槽位 − T**（例：T 不含 bar 且不含 psf 候选 → F 包含 "bar" 与 "agn"；T 的 bulge 带 psf 候选 → "agn" 不禁，塌缩替换通道保留）。
 * **写 root.feedme：** 输入 feedme 的机械拷贝（含 `# STRUCTURE:` 语义命名，单成分输入命名为 singlesersic，sky 块逐字保留）——只作图锚点与转录模板，**绝不拟合它**。
-* **初始化图：** `beam_init(galaxy_dir, root_feedme=root.feedme)`。
+* **初始化图：** `beam_init(galaxy_dir, root_feedme=root.feedme, n_max=10)` —— 本批（KILOGAS_161）接受 10 次探索拟合预算（2026-11-30 专家上调）；**必须显式传 n_max=10**，不得省略，否则回落引擎默认 7。
 * **注册专家约束（关键一步）：** `beam_set_constraint(galaxy_dir, action="add", text="专家目标成分组合 T={...}，禁止 T 之外的结构", forbid_structures_json=F)` —— F 中结构的 add/tune 候选**和开局骨架**都会被代码在入队时直接丢弃（E_TEMP_CONSTRAINT），这是 T 成为硬约束的机制保证。
 
 ### 阶段二. Beam Search 主循环（T 注入每轮侦察）
@@ -49,7 +49,7 @@
    - `survey_round(galaxy_dir, directives="目标成分组合 T={<T 内容>}；候选动作只允许 T 内成分的添加/调参，combo==T 已达成时只允许参数与约束调整")`
    - 读返回的 `termination` / `next_candidate`；`stop=true` 或预算耗尽则进入阶段三
    - 异常处置：survey 返回 **E_GRAPH_STATE** → 父态损坏，按错误信息 `beam_repair_artifacts` 修复后重试（勿重调 VLM）；run_galfit 崩溃 → `beam_mark_failure` 后继续下一候选
-3. **预算与去重由引擎执行：** N_max=7 次探索拟合 + 1 次保留 F1（记在 n_f1_reserved，不计入 7）；同格子候选、class 配额、队列截断均由代码裁决——不要因为"专家目标还没到"而绕过引擎手工加轮。
+3. **预算与去重由引擎执行：** N_max=10 次探索拟合 + 1 次保留 F1（记在 n_f1_reserved，不计入 10）；同格子候选、class 配额、队列截断均由代码裁决——不要因为"专家目标还没到"而绕过引擎手工加轮。
 4. **提前锁定（专家模式的效率条款）：** 当图中已存在 **combo==T、verdict=PASS**、且 CLAUDE.md 六条锁定准则全部满足的轮次时，可不等预算耗尽直接进入阶段三（省下的预算留给 F1 仲裁；用 `beam_status` 确认队列中已无 T 内的未执行方向）。
 5. **锁定：** 优先在 **combo==T** 的轮次中择优（`beam_status` 的 best_state 与 State ledger）；按 CLAUDE.md 的六条锁定准则直接对照图与最佳轮归档核验（verdict-PASS、concentric `.cons` 链、成分完整性、参数状态）；未通过则在剩余预算内修复重拟合；`beam_grant_repair_budget` **仅限用户显式授权（2026-10-28），agent 不得自主调用**（历史 0/5 的自主授权曾改善 best）——预算耗尽且检查不过时，向用户报告失败项，由用户决定。
 
@@ -66,6 +66,7 @@
 ### 阶段三. F1 仲裁与报告撰写
 
 * **F1 仲裁（经验仲裁，7+1 的保留位）：** 最佳结果若无 F1 且预算未耗尽，先调用 `fourier_mode_analysis` 分析残差图（该工具只返回 m=1 初始参数 am/theta_m + 置信度，不输出 yes/no 结论），然后 `beam_enqueue_f1(galaxy_dir, amplitude=<am>, phase_deg=<theta_m>)` → `apply_candidate` → `run_galfit` → `beam_record_fit`（引用形态），由 **BIC_eff 数值裁决**去留：amplitude>0.02 且 BIC 不恶化才保留 F1 轮，否则保持原最佳。若最佳已含 F1 或预算耗尽，跳过。
+* **working_note 导出（每个源都必须做，不得省略）：** 在任何 report 写入之前，调用 **`beam_export_note(galaxy_dir)`** 从 beam 图渲染当前审计导出 `working_note.md` 到星系目录 —— 这是 audit 导出、不是可选项。缺失该文件的源视为不完整。
 * **报告撰写：** 使用 `write_file` 工具将分析结论写入当前星系目录：`analysis_report_xxx.md`。**报告内容包含：**
     * **预处理信息：** 掩膜说明、背景设定依据。
     * **专家指定成分组合：** expert_components 原文、翻译后的 T、每个成分最终采用的模型；T 与拟合证据的矛盾记录（如有，附具体残差/BIC 证据）。

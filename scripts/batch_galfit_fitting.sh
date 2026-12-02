@@ -64,6 +64,14 @@ Options:
                               the engine under the mcts generator)
   --beam-width <w>            Beam width W passed to beam_init
                               (0 = engine default 5)
+  --forbid-structures <list>  Run-level forbid list rendered into the prompt's
+                              Run configuration section and registered via
+                              beam_set_constraint after beam_init:
+                              "none" = admit everything (no constraint);
+                              comma-separated slot names
+                              (disk|bulge|bar|agn|companion) = verbatim list;
+                              empty (unset) = the non-expert default
+                              ["companion"]
   --prompt-extra-file <file>  Append free-form extra instructions to the prompt (optional)
   --mcp-config <file>         MCP config file (default: auto-resolved:
                               .mcp.json > newest mcp-local-*.json in project
@@ -135,6 +143,7 @@ generator=""           # empty = engine default (mcts); always rendered into the
 n_max=0                # 0 = engine default (15)
 stagnation_max=0       # 0 = engine default (3)
 beam_width=0           # 0 = engine default (5)
+forbid_structures=""   # empty = non-expert default (["companion"]); "none" = admit all
 model="glm-5.1"
 fallback_model=""
 max_budget=""
@@ -163,6 +172,8 @@ while [[ $# -gt 0 ]]; do
             stagnation_max="$2"; shift 2 ;;
         --beam-width)
             beam_width="$2"; shift 2 ;;
+        --forbid-structures|--forbid_structures)
+            forbid_structures="$2"; shift 2 ;;
         --prompt-extra-file)
             prompt_extra_file="$2"; shift 2 ;;
         --mcp-config)
@@ -223,6 +234,29 @@ for v in "$n_max" "$stagnation_max" "$beam_width"; do
         exit 1
     fi
 done
+
+# Forbid list: "none" (admit everything) or comma-separated legal slot names
+# (lowercased, de-spaced). Empty = the non-expert default ["companion"].
+forbid_resolved=""
+if [ -n "$forbid_structures" ] && [ "$forbid_structures" != "none" ]; then
+    forbid_resolved=$(python3 - "$forbid_structures" <<'PY'
+import sys
+names = [t.strip().lower() for t in sys.argv[1].split(",") if t.strip()]
+legal = {"disk", "bulge", "bar", "agn", "companion"}
+bad = [t for t in names if t not in legal]
+if not names or bad:
+    print("__ERR__:" + (",".join(bad) if bad else "empty-list"))
+else:
+    print(",".join(names))
+PY
+)
+    if [[ "$forbid_resolved" == __ERR__:* ]]; then
+        echo "Error: invalid --forbid-structures value '$forbid_structures' (${forbid_resolved#__ERR__:}; legal slots: disk|bulge|bar|agn|companion, or 'none')"
+        exit 1
+    fi
+elif [ "$forbid_structures" = "none" ]; then
+    forbid_resolved="none"
+fi
 
 if [ -n "$prompt_extra_file" ] && [ ! -f "$prompt_extra_file" ]; then
     echo "Error: --prompt-extra-file not found: $prompt_extra_file"
@@ -300,18 +334,31 @@ if [ -n "$prompt_extra_file" ]; then
     extra_note=$(cat "$prompt_extra_file")
 fi
 
+# Run-level forbid note (double channel with the Run configuration section):
+# the list is NOT a beam_init argument — it is registered via
+# beam_set_constraint right after beam_init, before the first survey.
+if [ -n "$forbid_resolved" ]; then
+    forbid_note="Run-level forbid list: ${forbid_resolved}. Register it via beam_set_constraint(action=\"add\", ...) right after beam_init and before the first survey_round, per the workflow's Step 0 item 3."
+else
+    forbid_note="Run-level forbid list: (unset — the non-expert default [\"companion\"]). Register the default via beam_set_constraint(action=\"add\", ..., forbid_structures_json='[\"companion\"]') right after beam_init and before the first survey_round, per the workflow's Step 0 item 3."
+fi
+
 # Join the non-empty fragments with newlines.
-prompt_note="$init_note"
+prompt_note="$init_note"$'\n'"$forbid_note"
 if [ -n "$extra_note" ]; then
     prompt_note="${prompt_note}"$'\n'"${extra_note}"
 fi
 
-# Session-ledger config key: generator + explicit budget/stagnation/width.
-# Sessions are NEVER resumed across different configurations.
+# Session-ledger config key: generator + explicit budget/stagnation/width +
+# the forbid list (always encoded — the forbid config is part of the run
+# configuration; sessions are NEVER resumed across different configurations,
+# including across the companion-admission default change).
 cfg_key="$gen_resolved"
 [ "$n_max" -gt 0 ]          && cfg_key="${cfg_key}-n${n_max}"
 [ "$stagnation_max" -gt 0 ] && cfg_key="${cfg_key}-s${stagnation_max}"
 [ "$beam_width" -gt 0 ]     && cfg_key="${cfg_key}-w${beam_width}"
+cfg_key="${cfg_key}-f${forbid_resolved:-default}"
+cfg_key="${cfg_key//,/+}"
 
 echo "Single-band batch fitting configuration:"
 echo "  Search dir: $search_dir"
@@ -330,6 +377,11 @@ if [ "$beam_width" -gt 0 ]; then
     echo "  Beam width: $beam_width (injected into prompt)"
 else
     echo "  Beam width: engine default 5"
+fi
+if [ -n "$forbid_resolved" ]; then
+    echo "  Forbid structures: $forbid_resolved (registered via beam_set_constraint)"
+else
+    echo "  Forbid structures: default [companion] (non-expert default)"
 fi
 [ -n "$prompt_extra_file" ] && echo "  Extra instructions file: $prompt_extra_file"
 [ -n "$settings_file" ]     && echo "  Claude settings file: $settings_file"
@@ -437,19 +489,20 @@ for d in "$search_dir"/*/; do
     fi
     feedme_base=$(basename "$feedme_file")
 
-    # Build the fitting prompt from workflow_galfit.md. All four placeholders
+    # Build the fitting prompt from workflow_galfit.md. All five placeholders
     # are rendered with plain str.replace (the same mechanism as the MCP
     # prompt path, src/prompts/__init__.py) so the workflow's Run
     # configuration section carries the concrete values; JSON braces in the
     # template are untouched. The base argument is English and instructs the
     # agent to write all outputs in English.
     prompt=$(python3 - "$prompt_template" "$dir_name" "$feedme_base" \
-                     "$gen_resolved" "$n_max" "$stagnation_max" "$prompt_note" <<'PY'
+                     "$gen_resolved" "$n_max" "$stagnation_max" "$prompt_note" \
+                     "$forbid_resolved" <<'PY'
 from pathlib import Path
 import sys
 
 (template_path, galaxy_dir, feedme_base,
- gen, n_max, stag_max, note) = sys.argv[1:8]
+ gen, n_max, stag_max, note, forbid) = sys.argv[1:9]
 template = Path(template_path).read_text()
 argument = (
     f"Fully automatically analyze and fit the galaxy in directory {galaxy_dir}.\n"
@@ -464,6 +517,7 @@ prompt = template.replace("{argument}", argument)
 prompt = prompt.replace("{candidate_generator}", gen)
 prompt = prompt.replace("{n_max}", n_max)
 prompt = prompt.replace("{stagnation_max}", stag_max)
+prompt = prompt.replace("{forbid_structures}", forbid)
 print(prompt)
 PY
 )

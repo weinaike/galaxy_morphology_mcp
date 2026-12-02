@@ -229,7 +229,8 @@ RECLASSIFY_TARGETS = {"disk", "bulge", "bar", "singlesersic"}
 
 # ── Branch solution-space restriction (restrict-disk-bulge-bar-agn) ─────────
 # Dataset-level: the ACTION space is closed to Disk/Bulge/Bar/AGN(+F1 riding
-# the disk, singlesersic regime, fixed sky) — and, per the astronomy expert's
+# the disk, singlesersic regime, template-toggle sky carried verbatim —
+# 2026-12-02 astronomer directive) — and, per the astronomy expert's
 # directive of 2026-12-01, Companion(s) are ADMITTED (sersic or psf, free
 # centres, never in the concentric chain; E_COMPANION_TIMING still gates the
 # embedded-companion ordering). Lens / OuterDisk / edgedisk remain forbidden.
@@ -238,7 +239,8 @@ RECLASSIFY_TARGETS = {"disk", "bulge", "bar", "singlesersic"}
 BRANCH_ALLOWED_SLOTS = {"disk", "bulge", "bar", "agn", "companion", "singlesersic"}
 BRANCH_FORBIDDEN_NOTICE = (
     "outside the solution space on branch restrict-disk-bulge-bar-agn "
-    "(allowed: disk/bulge/bar/agn(psf)/companion/singlesersic (+F1, fixed sky); "
+    "(allowed: disk/bulge/bar/agn(psf)/companion/singlesersic "
+    "(+F1, sky toggle per template); "
     "forbidden: Lens/OuterDisk/edgedisk)"
 )
 

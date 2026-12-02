@@ -25,14 +25,15 @@ dotenv.load_dotenv()
 # ── Branch solution-space restriction (restrict-disk-bulge-bar-agn) ─────────
 # Only Disk (sersic with n=1 FIXED — 2026-11-17 expert alignment; the legacy
 # expdisk encoding is no longer valid) / Bulge / Bar / AGN (psf) / singlesersic
-# (+ F1 + fixed sky) are legal on this branch — and, per the astronomy
+# (+ F1 + the template-toggle sky, carried verbatim — 2026-12-02 astronomer
+# directive) are legal on this branch — and, per the astronomy
 # expert's directive of 2026-12-01, Companion(s) (sersic or psf) are ADMITTED
 # (free centres, exempt from the concentric chain; the psf/sersic area rule
 # applies). Lens, OuterDisk (envelope / 2nd disk) and edgedisk remain outside
 # the solution space. Enforced mechanically here (check_feedme_file rejects
 # the forbidden ones) in addition to the prompt-level Restricted Action Space
 # note in beam_survey_prompt_galfit.md.
-BRANCH_ALLOWED_COMPONENTS = "disk(sersic n=1 fixed)/bulge/bar/agn(psf)/companion/singlesersic (+F1, fixed sky)"
+BRANCH_ALLOWED_COMPONENTS = "disk(sersic n=1 fixed)/bulge/bar/agn(psf)/companion/singlesersic (+F1, sky toggle per template)"
 BRANCH_FORBIDDEN_NOTICE = (
     "outside the solution space on branch restrict-disk-bulge-bar-agn "
     f"(allowed: {BRANCH_ALLOWED_COMPONENTS}; forbidden: Lens/OuterDisk/edgedisk)"
@@ -309,22 +310,14 @@ def check_feedme_file(
     if "sky" not in content.lower():
         warnings.append("No sky component found - GALFIT will not fit the background")
 
-    # Sky policy: the sky ADU is never fitted in this workflow — the sky block
-    # (value + toggle) must be carried verbatim from the input feedme's manually
-    # provided setting. Surface a warning when the sky's `1)` toggle is free so
-    # the orchestrator notices a misconfigured input (the tool never edits it).
-    sky_m = re.search(
-        r"(?im)^\s*0\)\s*sky\b.*\n\s*1\)\s*([+-]?\d+\.?\d*(?:[eE][+-]?\d+)?)\s+([01])",
-        content,
-    )
-    if sky_m:
-        sky_value, sky_toggle = sky_m.group(1), sky_m.group(2)
-        if sky_toggle == "1":
-            warnings.append(
-                "The sky `1)` toggle is 1 (free) — this workflow never fits the sky; "
-                "it must stay fixed (toggle 0) at the manually provided ADU setting "
-                f"(current value {sky_value}). Fix the input feedme and re-validate."
-            )
+    # Sky policy (2026-12-02 astronomer directive): the sky block (value AND fit
+    # toggle) is the input feedme's manually provided setting and is carried
+    # verbatim — a template toggle of 0 stays 0 (held fixed by GALFIT), a
+    # template toggle of 1 stays 1 (fitted by GALFIT). The tool never edits the
+    # sky block and warns on NEITHER toggle: a toggle-1 sky IS the astronomer's
+    # intended configuration for datasets whose templates set it (the old
+    # "must stay fixed" warning used to pressure the orchestrator into
+    # coercing toggle-1 templates down to 0 — that was the bug).
 
     # Semantic names: recover which blocks carry a '# STRUCTURE:' comment.
     structure_names = re.findall(r"(?im)^\s*#\s*STRUCTURE:\s*(\S+)", content)

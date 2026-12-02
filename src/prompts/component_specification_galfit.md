@@ -104,7 +104,7 @@ Z) 0                  #  Skip this model in output image?  (yes=1, no=0)
 ```
 The <sky> value must reference the sky-background data shown on the 1D SB profile; before fitting, <sky> must be fixed to the sky-background value.
 
-Note (this workflow): the sky is **never fitted** — the sky block (value + toggle) is the manually provided setting of the input feedme and is carried verbatim into every `_iter{n}.feedme`; it is never backfilled from converged values and never freed or re-tuned (the sky is not a search dimension; see the solution-space definition in CLAUDE.md).
+Note (this workflow; 2026-12-02 astronomer directive): the sky block (value **and fit toggle**) is the manually provided setting of the input feedme and is carried verbatim into every `_iter{n}.feedme` — a template toggle of 0 stays 0 (sky held fixed by GALFIT), a template toggle of 1 stays 1 (sky fitted by GALFIT); it is never backfilled from converged values and never freed or re-tuned by candidates (the sky is not a search dimension; forcing a toggle-1 template to 0 is a transcription error — see the solution-space definition in CLAUDE.md).
 
 ## Higher-order component parameters — used only when fitting higher-order structural features.
 The parameters C0, B1, B2, F1, F2, etc. listed below are hidden from the user unless explicitly requested. These can be tagged on to the end of any previous component except, of course, the PSF and the sky — If a Fourier or Bending amplitude is set to 0 initially, GALFIT will reset it to a value of 0.01. To prevent GALFIT from doing so, one can set it to any other value.

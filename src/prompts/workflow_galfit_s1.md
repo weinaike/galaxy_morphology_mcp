@@ -36,7 +36,7 @@
 
 * **查看星系目录：** 确认所需的文件是存在的，包括 FITS 图像、掩膜文件、背景估计文件、feedme 文件等。
 * **解析 T：** 按上面的翻译规则解析 `{expert_components}`，得到目标槽位集合 T 与候选模型映射；同时确定**禁用清单 F = 解空间槽位 − T**（例：T 不含 bar 且不含 psf 候选 → F 包含 "bar" 与 "agn"；T 的 bulge 带 psf 候选 → "agn" 不禁，塌缩替换通道保留）。
-* **写 root.feedme：** 输入 feedme 的机械拷贝（含 `# STRUCTURE:` 语义命名，单成分输入命名为 singlesersic，sky 块逐字保留）——只作图锚点与转录模板，**绝不拟合它**。
+* **写 root.feedme：** 输入 feedme 的机械拷贝（含 `# STRUCTURE:` 语义命名，单成分输入命名为 singlesersic，sky 块逐字保留——**值与拟合开关都跟模板**：模板 toggle 0 保持 0（固定不拟合），模板 toggle 1 保持 1（由 GALFIT 拟合）；无论哪种，天空都不是候选搜索维度，把 toggle-1 模板强改为 0 是转录错误）——只作图锚点与转录模板，**绝不拟合它**。
 * **初始化图：** `beam_init(galaxy_dir, root_feedme=root.feedme)`。
 * **注册专家约束（关键一步）：** `beam_set_constraint(galaxy_dir, action="add", text="专家目标成分组合 T={...}，禁止 T 之外的结构", forbid_structures_json=F)` —— F 中结构的 add/tune 候选**和开局骨架**都会被代码在入队时直接丢弃（E_TEMP_CONSTRAINT），这是 T 成为硬约束的机制保证。
 

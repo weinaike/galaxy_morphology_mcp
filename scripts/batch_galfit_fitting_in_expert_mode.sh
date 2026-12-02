@@ -163,8 +163,8 @@ fallback_model=""
 max_budget=""
 mcp_config=""
 timeout_sec=10800      # per-galaxy timeout (3 h)
-max_retries=10         # max rate-limit rests (each a fixed 18 min wait)
-rl_wait=1080           # fixed rest after each rate-limit hit (seconds; 18 min)
+max_retries=10         # max backs-off permitted (rate-limit or transient transport; exponential, capped at rl_wait)
+rl_wait=1080           # backoff cap per rest (seconds; 18 min) -- sequence 60,120,240,...,1080
 force=false
 continue_on_limit=false
 target_galaxies=()     # subset to process; empty = all galaxies in <dir>
@@ -442,7 +442,7 @@ failed_summary=""
 
 # Keyword fallbacks for rate-limit / missing-session detection. The Chinese
 # terms match the localized API error texts — do not remove them.
-rate_limit_pattern='rate.limit|quota|overloaded|credit|billing|Usage limit|too many requests|API Error: 529|访问量过大|稍后再试|服务繁忙|请求过于频繁|当前访问'
+rate_limit_pattern='rate.limit|overloaded|too many requests|API Error: 529|socket connection was closed|closed unexpectedly|访问量过大|稍后再试|服务繁忙|请求过于频繁'
 session_missing_pattern='(no|without|cannot|could.?not|unable to).{0,30}session|session.{0,40}(not.{0,15}found|does.?not.{0,15}exist|missing|invalid|unavailable)|no.*matching.*session|invalid.*session|无法.{0,8}(找到|恢复).{0,8}会话|会话.{0,8}(不.{0,6}存在|丢失|无效|未.{0,6}找到|无法恢复)|找不到.{0,8}会话'
 
 # Parse the `claude -p --output-format json` result.
@@ -677,12 +677,17 @@ PY
         echo "  exit=$runner_exit | subtype=$result_subtype | status=$result_status"
         [ -n "$result_snippet" ] && echo "  result: $result_snippet"
 
-        # Rate limiting / overload: subtype marker or keyword hits in the log
-        # and the JSON result (the error text often appears in the result
-        # field while the stderr log may be empty, so both files are checked).
+        # Rate limiting / overload / transient transport. A genuine
+        # rate-limit or connection drop always yields a non-OK result
+        # (status != "ok" <=> is_error=true), so a clean success is never
+        # rested no matter what words the transcript contains. The keyword
+        # grep is therefore only consulted on non-OK results, and is clamped
+        # to the error reason string rather than the whole 700KB JSON (whose
+        # echoed prompt can contain ordinary words like "quota" / "rate_limit"
+        # and cause false-positive rests on successful sources).
         is_rate_limit=false
-        if [[ "$result_subtype" == *"rate_limit"* ]] || [[ "$result_subtype" == *"overloaded"* ]] || \
-           grep -qiE "$rate_limit_pattern" "$log_file" "$result_json" 2>/dev/null; then
+        if [ "$result_status" != "ok" ] && { [[ "$result_subtype" == *"rate_limit"* ]] || [[ "$result_subtype" == *"overloaded"* ]] || \
+           grep -qiE "$rate_limit_pattern" <<< "$result_snippet"; }; then
             is_rate_limit=true
         fi
 
@@ -692,7 +697,7 @@ PY
             # 3 h of rate limiting before abandoning this galaxy.
             if [ $rl_rests -ge $max_retries ]; then
                 echo "============================================================"
-                echo "Galaxy $dir_name still rate-limited after $max_retries rests ($((${max_retries}*${rl_wait}/60)) min = 3 h), giving up!"
+                echo "Galaxy $dir_name still rate-limited after $max_retries rests, giving up!"
                 echo "Log: $log_file"
                 echo "============================================================"
                 galaxy_failed_reason="rate_limit_exhausted"
@@ -706,8 +711,13 @@ PY
                 exit 1
             fi
             rl_rests=$((rl_rests + 1))
-            echo "Warning: rate limited (attempt $attempt). Resting a fixed ${rl_wait}s ($((${rl_wait}/60)) min) [rest $rl_rests/$max_retries], then resuming session $session_id ..."
-            sleep "$rl_wait"
+            # Exponential backoff from 60s up to the rl_wait cap (18 min);
+            # also covers transient connection drops (socket-close), which are
+            # retried by resuming the same session.
+            backoff=$(( 60 * (1 << (rl_rests - 1)) ))
+            [ $backoff -gt $rl_wait ] && backoff=$rl_wait
+            echo "Warning: rate limited (attempt $attempt). Resting ${backoff}s ($((backoff/60)) min) [rest $rl_rests/$max_retries], then resuming session $session_id ..."
+            sleep "$backoff"
             continue
         fi
 

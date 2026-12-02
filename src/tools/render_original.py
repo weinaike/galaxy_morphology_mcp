@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import numpy as np
@@ -178,7 +179,7 @@ def draw_compass(ax, vE, vN, color='k', lw=1.5):
 
 def render_asinh_panel(ax, sci, mask, region=None, nmin=1, show_isophotes=True,
                        show_mask=True, norm_params=None, components=None,
-                       fit_region=None, vmax_percentile=99.5):
+                       fit_region=None, vmax_percentile=99.5, pixel_stride=1):
     """Render a single axes with asinh stretch, optional isophotes, and mask overlay.
 
     This is the shared rendering logic used by both render_original (single panel)
@@ -198,7 +199,19 @@ def render_asinh_panel(ax, sci, mask, region=None, nmin=1, show_isophotes=True,
         components: List of component dicts to draw 2*Re ellipses (model panel only).
         fit_region: (xmin, xmax, ymin, ymax) in 1-indexed pixels, for converting
                     component coords from full-image to cropped coords.
+        pixel_stride: Cost control for large cutouts (KILOGAS_146, 2026-12-02):
+                     integer subsampling factor. Every memory-bound step
+                     (sigma-clip, gaussian filter, mask overlay, contour,
+                     savefig) was 10-40x slower on a 2690^2 region, turning the
+                     render into a multi-minute job; the output canvas is only
+                     ~380x384 px per panel, so stride > 1 loses nothing visually.
+                     The ORIGINAL `region` extent is kept, so positions/sizes
+                     measured on the panel remain full-resolution pixels.
+                     Default 1 = behaviour unchanged for all other callers.
     """
+    if pixel_stride > 1:
+        sci = sci[::pixel_stride, ::pixel_stride]
+        mask = mask[::pixel_stride, ::pixel_stride]
     if norm_params is not None:
         vmin = norm_params["vmin"]
         vmax = norm_params["vmax"]
@@ -226,8 +239,13 @@ def render_asinh_panel(ax, sci, mask, region=None, nmin=1, show_isophotes=True,
         # fitting region disagreeing with what GalfitS actually cut) would
         # distort the morphology the VLM reads q/PA from. The array is ground
         # truth for what was fitted — anchor its native shape at the region's
-        # lower-left corner so the pixel grid stays 1:1.
-        if abs((xmax_r - xmin_r) - nx_a) > 1 or abs((ymax_r - ymin_r) - ny_a) > 1:
+        # lower-left corner so the pixel grid stays 1:1. SKIPPED under
+        # pixel_stride > 1: the strided view is a subsample of the SAME crop,
+        # so the original region extent is the correct mapping (rewriting it
+        # would scale the coordinate frame by the stride factor).
+        if pixel_stride == 1 and (
+                abs((xmax_r - xmin_r) - nx_a) > 1
+                or abs((ymax_r - ymin_r) - ny_a) > 1):
             xmax_r = xmin_r + nx_a
             ymax_r = ymin_r + ny_a
         ext = [xmin_r - 0.5, xmax_r + 0.5, ymin_r - 0.5, ymax_r + 0.5]
@@ -265,7 +283,7 @@ def render_asinh_panel(ax, sci, mask, region=None, nmin=1, show_isophotes=True,
     return {"asinh_a": asinh_a, "vmin_sigma": vmin / std, "vmin": vmin, "vmax": vmax, "std": std}
 
 
-def render_original(
+async def render_original(
     config_file: Annotated[str, "absolute path to the GALFIT feedme or GALFITS lyric configuration file"],
 ) -> dict[str, Any]:
     """Render the original science image from a GALFIT feedme or GALFITS lyric configuration.
@@ -274,12 +292,36 @@ def render_original(
     crops to the ROI, and renders with asinh stretch, isophote contours, and
     mask overlay. Saves the PNG file(s) next to the configuration file.
 
+    Large GALFIT cutouts (>1200 px per axis) are stride-subsampled before
+    rendering (the region extent preserves the pixel coordinate frame — see
+    render_asinh_panel's pixel_stride); the panels are ~380x384 px, so
+    nothing is lost visually.
+
     Args:
         config_file: Absolute path to the configuration file.
 
     Returns:
         dict with status and image_file(s) (path to the saved PNG), or status=failure.
+
+    The blocking body (FITS reads + matplotlib rendering; minutes-long on
+    large cutouts before the stride cap) is offloaded to a worker thread via
+    asyncio.to_thread — same fix as run_galfit (d9e0e0c). The MCP SDK
+    executes sync tools INLINE on the event loop
+    (func_metadata.call_fn_with_arg_validation), so an inline render starves
+    the whole server: on KILOGAS_146 (2690^2) the HTTP service wedged for
+    hours — health checks and even NEW client sessions could not connect
+    while telnet still succeeded (kernel-level accept queue).
     """
+    return await asyncio.to_thread(
+        _render_original_sync,
+        config_file=config_file,
+    )
+
+
+def _render_original_sync(
+    config_file: str,
+) -> dict[str, Any]:
+    """Synchronous original-image rendering (runs in a worker thread)."""
     config_file = os.path.abspath(config_file)
     if not os.path.exists(config_file):
         return {"status": "failure", "error": f"Configuration file not found: {config_file}"}
@@ -370,9 +412,17 @@ def render_original(
         mask = mask_full
         region = None
 
+    # Large-cutout stride cap (KILOGAS_146, 2026-12-02: 2690^2 cutouts made
+    # every memory-bound render step 10-40x slower — a multi-minute render on
+    # a ~380x384-px canvas). Stride-subsample above 1200 px per axis; the
+    # region extent keeps the displayed coordinate frame at full resolution.
+    stride = max(1, -(-max(sci.shape) // 1200))
+
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.68, 3.84))
-    info1 = render_asinh_panel(ax1, sci, mask, region=region, vmax_percentile=99.5)
-    info2 = render_asinh_panel(ax2, sci, mask, region=region, vmax_percentile=99.99)
+    info1 = render_asinh_panel(ax1, sci, mask, region=region, vmax_percentile=99.5,
+                                pixel_stride=stride)
+    info2 = render_asinh_panel(ax2, sci, mask, region=region, vmax_percentile=99.99,
+                               pixel_stride=stride)
 
     ax1.set_title(
         f"vmax=99.5th pctl"
@@ -402,5 +452,5 @@ def render_original(
 
 if __name__ == '__main__':
     config_file = "/home/jiangbo/GALFITS_examples/40/obj40.lyric"
-    res = render_original(config_file)
+    res = asyncio.run(render_original(config_file))
     print(res)

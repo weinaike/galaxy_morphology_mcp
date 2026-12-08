@@ -242,9 +242,14 @@ def fit_data_isophotes(image_data, sma_max=None, mask=None, auto_sky=True):
     maxsma = sma_max or (dim / 2 * 1.35)
 
     # ---- Step 1: fixed center, free PA/eps, large maxsma ----
+    # photutils aborts fit_image to an EMPTY list when the FIRST isophote's
+    # gradient_rel_err exceeds maxgerr twice in a row (low central S/B galaxies,
+    # KILOGAS_53 et al.). The retry ladder therefore tries every sma0 at the
+    # strict gate first (current behaviour, unchanged), then once more at a
+    # relaxed gate before giving up.
     iso_step1 = None
     maxsma_bounded = None
-    for sma0 in sma0_list:
+    for sma0, maxgerr in [(s, 0.5) for s in sma0_list] + [(s, 2.0) for s in sma0_list]:
         try:
             geometry = EllipseGeometry(
                 x0=round(cx), y0=round(cy),
@@ -253,7 +258,7 @@ def fit_data_isophotes(image_data, sma_max=None, mask=None, auto_sky=True):
             ellipse = Ellipse(image_data, geometry=geometry)
             iso_step1 = ellipse.fit_image(
                 fix_center=True, fix_pa=False, fix_eps=False,
-                minsma=1, maxsma=maxsma, step=0.2, maxgerr=0.5
+                minsma=1, maxsma=maxsma, step=0.2, maxgerr=maxgerr
             )
             if iso_step1 is not None and len(iso_step1.sma) > 0:
                 # Find outer boundary
@@ -298,7 +303,7 @@ def fit_data_isophotes(image_data, sma_max=None, mask=None, auto_sky=True):
     # ---- Step 2: fixed center, fixed PA, free eps ----
     iso_best = None
 
-    for sma0 in sma0_list:
+    for sma0, maxgerr in [(s, 0.5) for s in sma0_list] + [(s, 2.0) for s in sma0_list]:
         # print("  Testing sma0:", sma0)
         try:
             geometry2 = EllipseGeometry(
@@ -308,7 +313,7 @@ def fit_data_isophotes(image_data, sma_max=None, mask=None, auto_sky=True):
             ellipse2 = Ellipse(image_data, geometry=geometry2)
             iso_best = ellipse2.fit_image(
                 fix_center=True, fix_pa=True, fix_eps=False,
-                minsma=1, maxsma=maxsma, step=0.1, maxgerr=0.5
+                minsma=1, maxsma=maxsma, step=0.1, maxgerr=maxgerr
             )
 
             if iso_best is not None and len(iso_best.sma) > 0:
@@ -318,10 +323,14 @@ def fit_data_isophotes(image_data, sma_max=None, mask=None, auto_sky=True):
 
     # print("Best isophote found:", iso_best.sma)
     # print("success")
+    # An EMPTY IsophoteList (not just None) also means step 2 never got past
+    # its first isophote — fall back to the step-1 result in that case too.
+    if iso_best is None or len(iso_best) == 0:
+        iso_best = iso_step1
     if auto_sky:
-        return iso_best, sky_value if iso_best is not None else (iso_step1, sky_value)
+        return iso_best, sky_value
     else:
-        return iso_best if iso_best is not None else iso_step1
+        return iso_best
 
 
 def extract_profile(image_data, geometry, x_offset=0, y_offset=0, mask=None):

@@ -520,10 +520,18 @@ def render_sb_profile(ax_main, ax_resid, original_data, sigma_data, model_data,
 
     # Component profiles (image-based from GALFIT subcomps)
     if comp_images and comp_types:
-        comp_fluxes = [np.nansum(img) for img in comp_images]
+        # Flux shares describe the LUMINOUS components only: the sky is a
+        # background pedestal, not emitted light, and a NEGATIVE fitted sky
+        # (input background slightly oversubtracted) would otherwise show as
+        # a negative share and push the luminous shares' sum past 100%
+        # (KILOGAS_27: disk 124% / sky -24%). The sky curve is still drawn,
+        # labelled without a share, so the fitted sky level stays comparable
+        # against the 'Sky Background' dashed line.
+        lum_indices = [i for i, t in enumerate(comp_types) if t.lower() != 'sky']
+        comp_fluxes = [np.nansum(comp_images[i]) for i in lum_indices]
         total_model_flux = np.sum(comp_fluxes)
-        comp_fractions = [f / total_model_flux if total_model_flux > 0 else 0
-                          for f in comp_fluxes]
+        comp_fractions = {i: f / total_model_flux if total_model_flux > 0 else 0
+                          for i, f in zip(lum_indices, comp_fluxes)}
 
         for i, (comp_img, comp_type) in enumerate(zip(comp_images, comp_types)):
             sma_c, intens_c, _ = extract_profile(comp_img, geometry, mask=mask)
@@ -535,7 +543,17 @@ def render_sb_profile(ax_main, ax_resid, original_data, sigma_data, model_data,
             comp_name = comp_entry.get('name')
             color = comp_entry.get('color') or component_color(comp_name, i)
             name_prefix = f'{comp_name} ' if comp_name else ''
-            if comp_type.lower() in ['sersic', 'sersic_f'] and components and i < len(components):
+            if comp_type.lower() == 'sky':
+                # GALFIT's fitted sky level (absolute, ADU/px) plus the
+                # pedestal's total flux relative to the luminous light —
+                # informative, but explicitly NOT a share of the light
+                # partition (luminous shares must sum to 100%).
+                sky_level = float(np.nanmedian(comp_img))
+                sky_rel = (np.nansum(comp_img) / total_model_flux
+                           if total_model_flux > 0 else 0.0)
+                label = (f'{name_prefix}{comp_type} (level {sky_level:.3g}; '
+                         f'pedestal flux {sky_rel:+.1%} of luminous light)')
+            elif comp_type.lower() in ['sersic', 'sersic_f'] and components and i < len(components):
                 n_val = components[i].get('n')
                 label = f'{name_prefix}{comp_type.lower()}(n={n_val:.2f}) {comp_fractions[i]:.3f}' if n_val is not None else f'{name_prefix}{comp_type.lower()} {comp_fractions[i]:.3f}'
             else:
@@ -556,7 +574,7 @@ def render_sb_profile(ax_main, ax_resid, original_data, sigma_data, model_data,
     ax_main.invert_yaxis()
     ax_main.legend(loc='lower left', fontsize=9,
                    frameon=True, fancybox=True, framealpha=0.7)
-    ax_main.set_title('1D Surface Brightness Profile\nComponent label: type (n=sersic index) flux_fraction\nSky background: sigma-clipped background\n',
+    ax_main.set_title('1D Surface Brightness Profile\nComponent label: type (n=sersic index) flux_fraction (of luminous model light, sky excluded)\nSky background: sigma-clipped background\n',
                       fontsize=10)
     ax_main.grid(True, which='both', alpha=0.1, linestyle='--')
     ax_main.tick_params(labelbottom=False)

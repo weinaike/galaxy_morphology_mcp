@@ -542,3 +542,71 @@ def test_bulge_re_at_most_half_disk():
     round_bulge = _checks([_comp("disk", "expdisk", re=6.0),
                            _comp("bulge", q=0.9, re=5.5, n=2.0)])
     assert "bar-identity repair" not in round_bulge[("re_ratio", "hard")]
+
+
+# ------------------------------------------------------- companion_embedding
+_OUTER_ONLY_TC = {"issued": "2026-12-09", "text": "outer-only", "active": True,
+                  "forbid_structures": [],
+                  "restrict_structures": {"companion": "outer-only"}}
+
+
+def _checks_tc(comps, tcs, meta=None):
+    g = _G(meta)
+    g.g.graph["temporary_constraints"] = tcs
+    st = {"inventory": comps, "artifacts": {}}
+    return {(c["check"], c["severity"]): c["detail"]
+            for c in compute_mech_checks(g, st)}
+
+
+def test_companion_embedding_fires_inside_ellipse():
+    # disk Re=20, q=0.7, PA=0 -> 1*Re ellipse semi-minor 14 toward +x
+    # (2026-12-10 boundary, was 2*Re); companion centre at dx=+12 (fitted):
+    # inside
+    comps = [_comp("disk", "sersic", re=20.0, q=0.7, pa=0.0, mag=16.0, n=1.0),
+             _comp("companion", re=3.0, x=140.0, y=128.0, mag=19.0)]
+    checks = _checks_tc(comps, [_OUTER_ONLY_TC])
+    assert _has(checks, "companion_embedding", "hard", "companion centre")
+    assert _has(checks, "companion_embedding", "hard", "EMBEDDED")
+
+
+def test_companion_embedding_annulus_clean():
+    # 2026-12-10 boundary: 1*Re < dx=+16 < 2*Re (the adjacent-companion
+    # annulus, KILOGAS_48-class) — clean now, was a hard fail at 2*Re
+    comps = [_comp("disk", "sersic", re=20.0, q=0.7, pa=0.0, mag=16.0, n=1.0),
+             _comp("companion", re=3.0, x=144.0, y=128.0, mag=19.0)]  # dx=+16
+    checks = _checks_tc(comps, [_OUTER_ONLY_TC])
+    assert not any(ck == "companion_embedding" for ck, _ in checks)
+
+
+def test_companion_embedding_clear_outside():
+    comps = [_comp("disk", "sersic", re=20.0, q=0.7, pa=0.0, mag=16.0, n=1.0),
+             _comp("companion", re=3.0, x=200.0, y=128.0, mag=19.0)]  # dx=+72
+    checks = _checks_tc(comps, [_OUTER_ONLY_TC])
+    assert not any(ck == "companion_embedding" for ck, _ in checks)
+
+
+def test_companion_embedding_inactive_without_restriction():
+    # same embedded geometry, no constraint registered (expert/legacy run):
+    # the check family stays silent — old graphs replay unchanged
+    comps = [_comp("disk", "sersic", re=20.0, q=0.7, pa=0.0, mag=16.0, n=1.0),
+             _comp("companion", re=3.0, x=140.0, y=128.0, mag=19.0)]
+    assert not any(ck == "companion_embedding"
+                   for ck, _ in _checks_tc(comps, []))
+    plain_forbid = [dict(_OUTER_ONLY_TC, forbid_structures=["companion"],
+                         restrict_structures={})]
+    assert not any(ck == "companion_embedding"
+                   for ck, _ in _checks_tc(comps, plain_forbid))
+    inactive = [dict(_OUTER_ONLY_TC, active=False)]
+    assert not any(ck == "companion_embedding"
+                   for ck, _ in _checks_tc(comps, inactive))
+
+
+def test_companion_embedding_singlesersic_anchor_and_drift():
+    # single-Sérsic regime: the singlesersic anchors (Re=15, q=0.9 ->
+    # 1*Re ellipse semi-minor 13.5 toward +x, 2026-12-10 boundary);
+    # a companion ADDED outside but DRIFTING to dx=+12 after the
+    # free-centre fit is caught by the record-time fitted-centre test
+    comps = [_comp("singlesersic", re=15.0, q=0.9, pa=0.0, mag=15.5, n=3.0),
+             _comp("companion", re=3.0, x=140.0, y=128.0, mag=19.0)]  # dx=+12
+    checks = _checks_tc(comps, [_OUTER_ONLY_TC])
+    assert _has(checks, "companion_embedding", "hard", "singlesersic 1*Re ellipse")

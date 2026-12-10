@@ -189,8 +189,19 @@ def _shared_global_tail(g, meta: dict) -> list[str]:
     if not tcs:
         lines.append("  (none active)")
     for t in tcs:
+        restrict = t.get("restrict_structures") or {}
+        restrict_txt = "".join(f"; {slot}: {rule}" for slot, rule in sorted(restrict.items()))
+        if "companion" in restrict and str(restrict["companion"]).lower() == "outer-only":
+            restrict_txt += (" — companions are admitted ONLY when the blob centre "
+                             "lies outside the 1*Re ellipse of the disk "
+                             "(or the singlesersic); the dashed panel ellipses "
+                             "are 2*Re — the blob needs to clear HALF their "
+                             "extent along the centre-to-blob direction; a "
+                             "deeper blob is central structure (bulge/bar), "
+                             "not a companion, in this run")
         lines.append(f"  - ACTIVE {t.get('issued', '?')} ({t.get('text', '')}) "
-                     f"forbidden structures: {', '.join(t.get('forbid_structures', [])) or '-'}")
+                     f"forbidden structures: {', '.join(t.get('forbid_structures', [])) or '-'}"
+                     f"{restrict_txt}")
     return lines
 
 

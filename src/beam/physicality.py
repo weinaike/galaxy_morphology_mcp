@@ -93,6 +93,18 @@ dual_agents_w5, 925 rounds — scripts/replay_physicality_checks.py):
                         seeded from the residual feature, ONLY when residual
                         evidence warrants (2026-10-30 expert call)
 
+Companion admission (2026-12-09, non-expert outer-only default; boundary
+  2026-12-10 revision 2*Re -> 1*Re, user-directed — the classic embedded
+  contamination zone 0.3-0.8*Re stays illegal, the 1-2*Re annulus of
+  adjacent/overlapping-disk companions is admitted, KILOGAS_48 lesson):
+  companion_embedding hard a fitted companion's centre inside the 1*Re
+                        ellipse of the disk/edgedisk (or the singlesersic
+                        in the single-Sersic regime) while the run-level
+                        outer-only restriction is ACTIVE — embedded
+                        companions are expert-only (E_COMPANION_TIMING
+                        semantics hold there); registered runs only, so
+                        expert/legacy graphs replay unchanged
+
 Administrative disable switch (temporary experimentation): the env var
 ``GALMCP_DISABLE_MECH_CHECKS`` holds a comma-separated list of check families
 to drop from the table — a bare family name disables all its severities,
@@ -280,6 +292,54 @@ def _ellipse_r(theta_deg: float, a: float, b: float, pa_deg: float) -> float:
     d = math.radians(theta_deg - pa_deg)
     den = math.hypot(b * math.cos(d), a * math.sin(d))
     return a * b / den if den > 0 else math.inf
+
+
+def point_inside_re_ellipse(px: float, py: float, comp: dict,
+                            scale: float = 2.0) -> bool | None:
+    """True when the point (px, py) lies inside the scale*Re ellipse of a
+    shaped component dict (fitted x/y/re_effective, optional q/pa; N=+Y
+    contract, GALFIT PA: from +Y CCW toward -X, i.e. Up=0 / Left=90 — the
+    same chirality the 2*Re ellipses are DRAWN with on the model panel, so
+    the VLM's visual judgement and this test cannot be mirror-flipped
+    relative to each other).  Isotropic fallback (circle, scale*Re) when
+    q/pa are unavailable; None when the geometry is unusable (no Re or no
+    centre) — callers treat None as 'cannot test'.
+
+    Shared by the enqueue-side companion gate (candidate_schema) and the
+    record-side companion_embedding mech check — both pass scale=1.0 since
+    the 2026-12-10 boundary revision (outer-only line = the 1*Re ellipse;
+    scale=2.0 remains the default for any other geometry).
+    """
+    re_eff = _f(comp.get("re_effective"))
+    x, y = _f(comp.get("x")), _f(comp.get("y"))
+    if re_eff is None or re_eff <= 0 or x is None or y is None:
+        return None
+    a = scale * re_eff
+    dx, dy = px - x, py - y
+    r_pt = math.hypot(dx, dy)
+    q = _f(comp.get("q", comp.get("ba")))
+    pa = _f(comp.get("pa"))
+    if q is not None and pa is not None and 0.0 < q <= 1.0 + 1e-6:
+        # theta from +Y toward -X (Left=90), matching the PA convention above
+        theta = math.degrees(math.atan2(-dx, dy))
+        r_el = _ellipse_r(theta, a, a * q, pa)
+    else:
+        r_el = a
+    return r_pt <= r_el
+
+
+def outer_only_companions_active(graph) -> bool:
+    """True when an ACTIVE temporary constraint carries the run-level
+    'outer-only companions' restriction (non-expert default, 2026-12-09).
+    Expert/unregistered runs stay on the plain E_COMPANION_TIMING semantics
+    (embedded companions legal once the bulge/bar skeleton exists)."""
+    for tc in (graph.g.graph.get("temporary_constraints") or []):
+        if not tc.get("active", True):
+            continue
+        restrict = tc.get("restrict_structures") or {}
+        if str(restrict.get("companion", "")).lower() == "outer-only":
+            return True
+    return False
 
 
 _ONION_ANGLES = list(range(0, 180, 2))  # degrees, 2-degree steps
@@ -565,6 +625,46 @@ def compute_mech_checks(graph, state: dict) -> list[dict]:
                                "detail": f"{a.get('name')} ({ra:g}px) and {b.get('name')} "
                                          f"({rb:g}px) degeneracy (Re ratio > "
                                          f"{DEGENERACY_RATIO:g}, both > PSF FWHM)"})
+
+    # ---- companion_embedding (hard, outer-only runs only): with the
+    # run-level outer-only restriction ACTIVE (non-expert default,
+    # 2026-12-09), every fitted companion's CENTRE must lie outside the
+    # 1*Re ellipse of the disk/edgedisk (multi-component regime) or the
+    # singlesersic (single-Sersic regime) — an embedded companion is
+    # expert-only territory (E_COMPANION_TIMING semantics hold there).
+    # Boundary 2*Re -> 1*Re (2026-12-10, user-directed): the classic
+    # embedded contamination zone 0.3-0.8*Re stays illegal; the 1-2*Re
+    # annulus of adjacent/overlapping-disk companions is admitted
+    # (KILOGAS_48 lesson). The drawn dashed panel ellipse stays 2*Re —
+    # the blob needs to clear only HALF its extent along the
+    # centre-to-blob direction.
+    # Fitted centres, not declared ones: a companion added outside can
+    # drift inside (its centre is free within the +/-5 px window), and the
+    # record-time table is the authoritative backstop behind the
+    # enqueue-side declared-coordinate gate.
+    if outer_only_companions_active(graph):
+        anchor = next((c for c in main if c.get("name") in ("disk", "edgedisk")), None)
+        if anchor is None:
+            anchor = next((c for c in main if c.get("name") == "singlesersic"), None)
+        for c in inv:
+            if not _COMPANION_RE.match(c.get("name") or ""):
+                continue
+            cx, cy = _f(c.get("x")), _f(c.get("y"))
+            if anchor is None or cx is None or cy is None:
+                continue
+            if point_inside_re_ellipse(cx, cy, anchor, scale=1.0):
+                checks.append({
+                    "severity": "hard", "check": "companion_embedding",
+                    "detail": f"{c.get('name')} centre "
+                              f"({cx:g},{cy:g}) lies inside the "
+                              f"{anchor.get('name')} 1*Re ellipse — EMBEDDED "
+                              "companion; this run admits outer companions "
+                              "only (blob centre must clear the 1*Re ellipse "
+                              "— HALF the extent of the dashed 2*Re ellipses "
+                              "drawn on the model panel); repair: "
+                              "remove(companion), or re-identify the blob as "
+                              "central structure (bulge/bar) instead of "
+                              "tuning the companion's position/parameters"})
 
     # ---- bound pins (provenance-aware severity)
     seen_pins: set[tuple] = set()

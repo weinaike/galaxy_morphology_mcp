@@ -1162,12 +1162,18 @@ class BeamGraph:
     # ------------------------------------------------- temporary constraints
     def set_temporary_constraint(self, action: str, text: str,
                                  forbid_structures: list[str] | None = None,
+                                 restrict_structures: dict | None = None,
                                  issued: str = "") -> dict:
         """Add / deactivate a session-scoped user constraint.
 
         Enforced at enqueue time by ``_temp_constraint_violation`` (adds/tunes
         of a forbidden structure are discarded with E_TEMP_CONSTRAINT).
-        ``action='remove'`` deactivates matching constraint(s) by text.
+        ``restrict_structures`` carries structured per-slot restrictions the
+        code-side gates read (e.g. ``{"companion": "outer-only"}``: the
+        candidate-schema declared-centre gate and the record-time
+        companion_embedding mech check); the digest renders it so the VLM
+        sees the rule too. ``action='remove'`` deactivates matching
+        constraint(s) by text.
         """
         tcs = self.g.graph.setdefault("temporary_constraints", [])
         if action == "add":
@@ -1175,12 +1181,15 @@ class BeamGraph:
                 "issued": issued or _now()[:10],
                 "text": text,
                 "forbid_structures": [s.lower() for s in (forbid_structures or [])],
+                "restrict_structures": {str(k).lower(): str(v).lower()
+                                        for k, v in (restrict_structures or {}).items()},
                 "active": True,
             }
             if not any(t.get("text") == text for t in tcs):
                 tcs.append(entry)
             self.log_decision({"kind": "temporary-constraint-add", "text": text,
-                               "forbid_structures": entry["forbid_structures"]})
+                               "forbid_structures": entry["forbid_structures"],
+                               "restrict_structures": entry["restrict_structures"]})
         elif action == "remove":
             hit = 0
             for t in tcs:

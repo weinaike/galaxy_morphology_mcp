@@ -119,9 +119,12 @@ workflow_galfit = _make_templated_prompt(
         "tokens; mcts = token-free scripted enumerator + PUCT), n_max sets "
         "the fit budget (default 7), stagnation_max the early-stop "
         "threshold (default 3; raise it for long vlm runs, ignored under "
-        "mcts), forbid_structures the run-level forbid list (empty = the "
-        "non-expert default [companion]; 'none' = admit everything; "
-        "otherwise comma-separated slot names, registered via "
+        "mcts), forbid_structures the run-level companion policy (empty = "
+        "the non-expert default: companions admitted under the outer-only "
+        "guard — blob centre outside the disk/singlesersic 1·Re ellipse "
+        "(2026-12-10 revision, was 2·Re), "
+        "enforced at candidate and record time; 'none' = fully open; "
+        "otherwise comma-separated slot names to FORBID, registered via "
         "beam_set_constraint right after beam_init)."
     ),
     md_file="workflow_galfit.md",

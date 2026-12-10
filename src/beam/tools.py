@@ -968,6 +968,12 @@ def beam_set_constraint(
     forbid_structures_json: Annotated[str, "JSON array of structure names the constraint "
                                            "forbids in candidate generation, e.g. "
                                            "[\"companion\"] (add only)"] = "[]",
+    restrict_structures_json: Annotated[str, "JSON object of structured per-slot "
+                                             "restrictions the code-side gates enforce, "
+                                             "e.g. {\"companion\": \"outer-only\"} — "
+                                             "the declared-centre schema gate and the "
+                                             "record-time companion_embedding mech "
+                                             "check (add only)"] = "{}",
     issued: Annotated[str, "Issue date (YYYY-MM-DD; defaults to today)"] = "",
 ) -> dict[str, Any]:
     """Add or revoke a temporary user constraint (defect D fix).
@@ -976,6 +982,10 @@ def beam_set_constraint(
     structure are discarded with E_TEMP_CONSTRAINT and logged. Without this
     registration an ACTIVE user constraint (e.g. companion exclusion) is
     invisible to the code and companion candidates enter the queue freely.
+    A ``restrict_structures`` entry (e.g. companion: outer-only) narrows a
+    slot instead of forbidding it: the outer-only companion guard applies
+    to the DECLARED centre at candidate time and to the FITTED centre at
+    record time (hard mech veto companion_embedding).
     """
     try:
         graph = _load_graph(galaxy_dir)
@@ -983,8 +993,15 @@ def beam_set_constraint(
         if not isinstance(forbid, list):
             return {"status": "failure",
                     "error": "forbid_structures_json must be a JSON array of names"}
+        restrict = _parse_json(restrict_structures_json, {})
+        if not isinstance(restrict, dict):
+            return {"status": "failure",
+                    "error": "restrict_structures_json must be a JSON object "
+                             "of slot -> restriction"}
         out = graph.set_temporary_constraint(action, text,
                                              forbid_structures=[str(s) for s in forbid],
+                                             restrict_structures={str(k): str(v)
+                                                                  for k, v in restrict.items()},
                                              issued=issued)
         graph.commit()
         return {"status": "success", "action": action, "text": text,

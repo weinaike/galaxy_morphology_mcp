@@ -457,3 +457,38 @@ def test_check_feedme_file_accepts_output(sersic_parent, tmp_path):
     disk = next(c for c in check["components"] if c["name"] == "disk")
     assert disk["type"] == "sersic" and disk["params"]["n"] == 1.0 \
         and disk["free_fixed"].get("n") == 0
+
+
+def test_opening_skeleton_with_companion_fixture(sersic_parent, tmp_path):
+    """Round-0 skeleton carrying the outer companion scene fixture transcribes
+    cleanly: companion block present, EXCLUDED from the concentric chain, its
+    +/-5px centre window written instead (2026-12-09 fixture feature)."""
+    out_f, out_c = str(tmp_path / "_iter1.feedme"), str(tmp_path / "iter1.cons")
+    r = transcribe(sersic_parent[0], sersic_parent[1],
+                   [{"op": "skeleton", "skeleton": {"components": [
+                       {"structure_name": "disk", "component_type": "sersic",
+                        "mag": 16.0, "re_px": 20.0, "n": 1, "q": 0.7,
+                        "pa_deg": 30.0, "toggles": {"n": 0}},
+                       {"structure_name": "bulge", "component_type": "sersic",
+                        "mag": 18.0, "re_px": 1.5, "n": 4.0, "q": 0.9,
+                        "pa_deg": 0.0},
+                       {"structure_name": "companion", "component_type": "sersic",
+                        "mag": 19.0, "re_px": 2.5, "n": 1.0, "q": 0.8,
+                        "pa_deg": 0.0, "x_px": 208.0, "y_px": 148.0}]}}],
+                   out_f, out_c, psf_fwhm_px=4.0, fit_region=(1, 297, 1, 297))
+    assert r.ok, r.notes
+    text = _read(out_f)
+    assert "companion" in text
+    cons = _read(out_c)
+    # companion number must NOT appear in the chained offset row
+    import re as _re
+    chain = [l for l in cons.splitlines() if "offset" in l]
+    m = _re.search(r"^\s*(\d+(_\d+)*)\s+[xy]\s+offset", chain[0], _re.M) if chain else None
+    if m:
+        comp_ids = m.group(1).split("_")
+        # the companion is one of comps 1..3; it must be absent from the chain
+        # (disk+bulge chained; companion 3 free with its own window)
+        assert "3" not in comp_ids, chain
+    # companion free-centre window present (x AND y, input-relative)
+    assert any(_re.match(r"^\s*3\s+x\s+-?5", l) for l in cons.splitlines()), cons
+    assert any(_re.match(r"^\s*3\s+y\s+-?5", l) for l in cons.splitlines()), cons

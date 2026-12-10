@@ -314,6 +314,76 @@ def test_temporary_constraint_companion_exclusion():
         c, PARENT, {}, 4, 3, [], tc, []))
 
 
+# ---------------------------------------------- outer-only companion guard
+_OUTER_ONLY_TC = [{"issued": "2026-12-09", "text": "outer-only", "active": True,
+                   "forbid_structures": [],
+                   "restrict_structures": {"companion": "outer-only"}}]
+
+
+def test_outer_only_companion_embedding():
+    # PARENT disk Re=23 (q=0.8, PA=30) -> 1*Re ellipse radius ~19 px in the
+    # +x direction (2026-12-10 boundary, was 2*Re); companion at dx=+10 is
+    # inside -> fires
+    c = make_cand([{"op": "add", "add": {"structure_name": "companion",
+                                         "component_type": "sersic", "re_px": 2.0,
+                                         "x_px": 110.0, "y_px": 100.0}}])
+    assert "E_COMPANION_EMBEDDED" in codes(validate_candidate(
+        c, PARENT, {}, 4, 3, [], _OUTER_ONLY_TC, []))
+    # annulus companion (1*Re < dx=+30 < 2*Re — the 2026-12-10 admitted
+    # adjacent-companion zone, illegal under the old 2*Re line): clean
+    c_ann = make_cand([{"op": "add", "add": {"structure_name": "companion",
+                                             "component_type": "sersic", "re_px": 2.0,
+                                             "x_px": 130.0, "y_px": 100.0}}])
+    assert "E_COMPANION_EMBEDDED" not in codes(validate_candidate(
+        c_ann, PARENT, {}, 4, 3, [], _OUTER_ONLY_TC, []))
+    # outer companion (dx=+60): clean
+    c2 = make_cand([{"op": "add", "add": {"structure_name": "companion",
+                                          "component_type": "sersic", "re_px": 2.0,
+                                          "x_px": 160.0, "y_px": 100.0}}])
+    assert "E_COMPANION_EMBEDDED" not in codes(validate_candidate(
+        c2, PARENT, {}, 4, 3, [], _OUTER_ONLY_TC, []))
+    # no restriction registered (expert/legacy run): the guard stays silent
+    # (PARENT carries a bulge, so E_COMPANION_TIMING is silent too)
+    assert "E_COMPANION_EMBEDDED" not in codes(validate_candidate(
+        c, PARENT, {}, 4, 3, [], [], []))
+    # a deactivated restriction is ignored
+    tc_off = [dict(_OUTER_ONLY_TC[0], active=False)]
+    assert "E_COMPANION_EMBEDDED" not in codes(validate_candidate(
+        c, PARENT, {}, 4, 3, [], tc_off, []))
+
+
+def test_outer_only_companion_singlesersic_anchor():
+    # single-Sersic regime: the singlesersic is the anchor (Re=25, q=0.8,
+    # PA=30 -> 1*Re ellipse radius ~20 px toward +x); dx=+15 is inside
+    parent = [comp("singlesersic", re=25.0, n=3.0, mag=15.5)]
+    c = make_cand([{"op": "add", "add": {"structure_name": "companion",
+                                         "component_type": "sersic", "re_px": 2.0,
+                                         "x_px": 115.0, "y_px": 100.0}}])  # dx=+15
+    issues = validate_candidate(c, parent, {}, 4, 3, [], _OUTER_ONLY_TC, [])
+    emb = [i for i in issues if i.code == "E_COMPANION_EMBEDDED"]
+    assert emb and "singlesersic" in emb[0].message
+
+
+def test_outer_only_companion_flat_disk_chirality():
+    # flat disk q=0.3, PA=+45 (major axis toward UPPER-LEFT, Up=0/Left=90):
+    # a point up-LEFT at r~18.4 is INSIDE the 1*Re ellipse (major
+    # semi-axis = 20), the mirrored point up-RIGHT at r~28.3 is OUTSIDE
+    # (thin direction, semi-axis = 6) — a circle test or a mirrored PA
+    # convention would confuse the two.
+    parent = [comp("disk", re=20.0, q=0.3, pa=45.0, mag=16.0),
+              comp("bulge", re=1.2, n=4.0, ba=0.9, mag=18.7)]
+    inside = make_cand([{"op": "add", "add": {"structure_name": "companion",
+                                              "component_type": "sersic", "re_px": 2.0,
+                                              "x_px": 87.0, "y_px": 113.0}}])   # dx=-13, dy=+13
+    outside = make_cand([{"op": "add", "add": {"structure_name": "companion",
+                                               "component_type": "sersic", "re_px": 2.0,
+                                               "x_px": 120.0, "y_px": 120.0}}])  # dx=+20, dy=+20
+    assert "E_COMPANION_EMBEDDED" in codes(validate_candidate(
+        inside, parent, {}, 4, 3, [], _OUTER_ONLY_TC, []))
+    assert "E_COMPANION_EMBEDDED" not in codes(validate_candidate(
+        outside, parent, {}, 4, 3, [], _OUTER_ONLY_TC, []))
+
+
 # ------------------------------------------------------------- survey level
 _GOOD_PAYLOAD = {
     "candidates": [
@@ -343,3 +413,157 @@ def test_validate_survey_counts_and_tags(mini_graph):
     payload["candidates"][1]["expected_behavior_tag"] = "a"
     dup_tags = SurveyResponse(**payload)
     assert any(i.code == "E_TAG_DUP" for i in validate_survey(dup_tags, graph, label).errors)
+
+
+# --------------------------------------- opening companion scene fixture
+_SK_DISK = {"structure_name": "disk", "component_type": "sersic", "mag": 16.0,
+            "re_px": 23.0, "n": 1, "q": 0.8, "pa_deg": 30.0,
+            "x_px": 100.0, "y_px": 100.0, "toggles": {"n": 0}}
+_SK_BULGE = {"structure_name": "bulge", "component_type": "sersic", "mag": 18.0,
+             "re_px": 1.5, "n": 4.0, "q": 0.9, "pa_deg": 0.0}
+_SK_BAR = {"structure_name": "bar", "component_type": "sersic", "mag": 17.5,
+           "re_px": 6.0, "n": 0.5, "q": 0.4, "pa_deg": 60.0,
+           "toggles": {"n": 0}}
+_SK_SS = {"structure_name": "singlesersic", "component_type": "sersic",
+          "mag": 15.5, "re_px": 25.0, "q": 0.9, "pa_deg": 0.0}
+_FX_OUTER = {"structure_name": "companion", "component_type": "sersic",
+             "mag": 19.0, "re_px": 2.5, "x_px": 160.0, "y_px": 100.0}
+_FX_EMBED = {"structure_name": "companion", "component_type": "sersic",
+             "mag": 19.0, "re_px": 2.5, "x_px": 110.0, "y_px": 100.0}
+
+
+def _skel(comps, **kw):
+    return make_cand([{"op": "skeleton", "skeleton": {"components": comps}}], **kw)
+
+
+def _validate_opening(cand, parent=None):
+    return validate_candidate(cand, parent or [], {}, 4, 3, [], [], [],
+                              is_root_opening=True)
+
+
+def test_opening_fixture_outer_passes():
+    # disk Re=23 -> fixture at dx=+60 clears the 1*Re ellipse (~19 px in
+    # that direction)
+    issues = _validate_opening(_skel([dict(_SK_DISK), dict(_SK_BULGE),
+                                      dict(_FX_OUTER)]))
+    assert not [i for i in issues if i.code in ("E_OPENING",
+                                                "E_COMPANION_EMBEDDED")]
+
+
+def test_opening_fixture_annulus_passes():
+    # 2026-12-10 boundary: a fixture at 1*Re < dx=+30 < 2*Re (the
+    # adjacent-companion annulus, KILOGAS_48-class blob) is admitted —
+    # it was rejected under the old 2*Re line
+    annulus = {"structure_name": "companion", "component_type": "sersic",
+               "mag": 19.0, "re_px": 2.5, "x_px": 130.0, "y_px": 100.0}
+    issues = _validate_opening(_skel([dict(_SK_DISK), dict(_SK_BULGE),
+                                      dict(annulus)]))
+    assert not [i for i in issues if i.code in ("E_OPENING",
+                                                "E_COMPANION_EMBEDDED")]
+
+
+def test_opening_fixture_full_ladder_len4():
+    # disk+bulge+bar+companion = 4 components (max_length raised for the fixture)
+    issues = _validate_opening(_skel([dict(_SK_DISK), dict(_SK_BULGE),
+                                      dict(_SK_BAR), dict(_FX_OUTER)]))
+    assert not [i for i in issues if i.code in ("E_OPENING",
+                                                "E_COMPANION_EMBEDDED")]
+
+
+def test_opening_fixture_singlesersic_legal():
+    # {singlesersic, companion} is the legal single-regime co-tenancy
+    issues = _validate_opening(_skel([dict(_SK_SS), dict(_FX_OUTER)]))
+    assert not [i for i in issues if i.code in ("E_OPENING",
+                                                "E_COMPANION_EMBEDDED",
+                                                "E_MULTIPLICITY")]
+
+
+def test_opening_fixture_embedded_rejected():
+    # fixture centre at dx=+10, inside the skeleton disk's 1*Re ellipse
+    issues = _validate_opening(_skel([dict(_SK_DISK), dict(_SK_BULGE),
+                                      dict(_FX_EMBED)]))
+    emb = [i for i in issues if i.code == "E_COMPANION_EMBEDDED"]
+    assert emb and "skeleton" in emb[0].message
+
+
+def test_opening_fixture_anchor_falls_back_to_parent_centre():
+    # disk WITHOUT x/y (transcription defaults it to the root centre) — the
+    # gate falls back to the parent A.0 inventory centre (100, 100)
+    disk_noc = {k: v for k, v in _SK_DISK.items() if k not in ("x_px", "y_px")}
+    parent = [{"name": "singlesersic", "type": "sersic", "x": 100.0, "y": 100.0,
+               "mag": 15.5, "re": 25.0, "re_effective": 25.0, "q": 0.9,
+               "pa": 0.0, "toggles": {}}]
+    issues = _validate_opening(_skel([disk_noc, dict(_FX_EMBED)]), parent=parent)
+    assert any(i.code == "E_COMPANION_EMBEDDED" for i in issues)
+
+
+# ------------------------------------- main-galaxy identity (KILOGAS_17)
+# target/root centre (282.5, 282.5) — the cutout is built on the target
+_ROOT17 = [{"name": "singlesersic", "type": "sersic", "x": 282.5, "y": 282.5,
+            "mag": 14.0, "re": 20.0, "re_effective": 20.0, "q": 0.9,
+            "pa": 0.0, "toggles": {}}]
+
+
+def test_opening_identity_swap_rejected():
+    # the KILOGAS_17 failure: main anchored on the brighter neighbour at
+    # (236,266) while the companion fixture sits on the TARGET (281,286) —
+    # the fixture is closer to the root centre than the main anchor
+    disk_nb = {"structure_name": "disk", "component_type": "sersic",
+               "mag": 14.5, "re_px": 22.0, "n": 1, "q": 0.6, "pa_deg": 30.0,
+               "x_px": 236.0, "y_px": 266.0, "toggles": {"n": 0}}
+    fx_target = {"structure_name": "companion", "component_type": "sersic",
+                 "mag": 15.8, "re_px": 6.0, "x_px": 281.0, "y_px": 286.0}
+    issues = _validate_opening(_skel([disk_nb, fx_target]), parent=_ROOT17)
+    emb = [i for i in issues if i.code == "E_MAIN_IDENTITY"]
+    # both signatures fire: the drift (49.3 px off-target) AND the swap
+    assert any("swap" in i.message for i in emb)
+    assert any("re-anchor" in i.message for i in emb)
+
+
+def test_opening_identity_drift_rejected():
+    # main anchored >15 px off the target centre with NO fixture there
+    # either — the skeleton models a neighbour
+    disk_nb = {"structure_name": "singlesersic", "component_type": "sersic",
+               "mag": 14.0, "re_px": 18.0, "n": 2.5, "q": 0.65, "pa_deg": 30.0,
+               "x_px": 236.0, "y_px": 266.0, "toggles": {"n": 1}}
+    issues = _validate_opening(_skel([disk_nb]), parent=_ROOT17)
+    assert any(i.code == "E_MAIN_IDENTITY" and "re-anchor" in i.message
+               for i in issues)
+
+
+def test_opening_identity_clean_centre_passes():
+    # main anchored ON the target (within a few px) with an outer fixture:
+    # no identity issue
+    disk_t = {"structure_name": "disk", "component_type": "sersic",
+              "mag": 14.0, "re_px": 20.0, "n": 1, "q": 0.9, "pa_deg": 0.0,
+              "x_px": 283.0, "y_px": 282.0, "toggles": {"n": 0}}
+    fx_nb = {"structure_name": "companion", "component_type": "sersic",
+             "mag": 14.5, "re_px": 22.0, "x_px": 236.0, "y_px": 266.0}
+    issues = _validate_opening(_skel([disk_t, fx_nb]), parent=_ROOT17)
+    assert not [i for i in issues if i.code == "E_MAIN_IDENTITY"]
+
+
+def test_opening_fixture_two_companions_rejected():
+    issues = _validate_opening(_skel([
+        dict(_SK_DISK), dict(_FX_OUTER),
+        {"structure_name": "companion2", "component_type": "psf",
+         "mag": 19.5, "x_px": 200.0, "y_px": 100.0}]))
+    assert any(i.code == "E_OPENING" and "ONE companion" in i.message
+               for i in issues)
+
+
+def test_opening_fixture_missing_xy_rejected():
+    fx = {k: v for k, v in _FX_OUTER.items() if k not in ("x_px", "y_px")}
+    issues = _validate_opening(_skel([dict(_SK_DISK), fx]))
+    assert any(i.code == "E_OPENING" and "x_px/y_px" in i.message
+               for i in issues)
+
+
+def test_opening_fixture_bad_type_rejected():
+    issues = _validate_opening(_skel([dict(_SK_DISK),
+                                      {"structure_name": "companion",
+                                       "component_type": "devauc",
+                                       "mag": 19.0, "x_px": 160.0,
+                                       "y_px": 100.0}]))
+    assert any(i.code == "E_OPENING" and "psf' or 'sersic'" in i.message
+               for i in issues)

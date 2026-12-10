@@ -64,14 +64,18 @@ Options:
                               the engine under the mcts generator)
   --beam-width <w>            Beam width W passed to beam_init
                               (0 = engine default 5)
-  --forbid-structures <list>  Run-level forbid list rendered into the prompt's
-                              Run configuration section and registered via
-                              beam_set_constraint after beam_init:
-                              "none" = admit everything (no constraint);
+  --forbid-structures <list>  Run-level companion policy rendered into the
+                              prompt's Run configuration section and
+                              registered via beam_set_constraint after
+                              beam_init:
+                              "none" = fully open (no constraint);
                               comma-separated slot names
-                              (disk|bulge|bar|agn|companion) = verbatim list;
-                              empty (unset) = the non-expert default
-                              ["companion"]
+                              (disk|bulge|bar|agn|companion) = verbatim
+                              FORBID list; empty (unset) = the non-expert
+                              default: companions admitted under the
+                              outer-only guard (blob centre outside the
+                              disk/singlesersic 1*Re ellipse — HALF the
+                              extent of the drawn 2*Re ellipses)
   --prompt-extra-file <file>  Append free-form extra instructions to the prompt (optional)
   --mcp-config <file>         MCP config file (default: auto-resolved:
                               .mcp.json > newest mcp-local-*.json in project
@@ -143,7 +147,7 @@ generator=""           # empty = engine default (mcts); always rendered into the
 n_max=0                # 0 = engine default (15)
 stagnation_max=0       # 0 = engine default (3)
 beam_width=0           # 0 = engine default (5)
-forbid_structures=""   # empty = non-expert default (["companion"]); "none" = admit all
+forbid_structures=""   # empty = non-expert default (outer-only companion guard); "none" = fully open
 model="glm-5.1"
 fallback_model=""
 max_budget=""
@@ -334,13 +338,13 @@ if [ -n "$prompt_extra_file" ]; then
     extra_note=$(cat "$prompt_extra_file")
 fi
 
-# Run-level forbid note (double channel with the Run configuration section):
-# the list is NOT a beam_init argument — it is registered via
+# Run-level companion policy note (double channel with the Run configuration
+# section): the policy is NOT a beam_init argument — it is registered via
 # beam_set_constraint right after beam_init, before the first survey.
 if [ -n "$forbid_resolved" ]; then
-    forbid_note="Run-level forbid list: ${forbid_resolved}. Register it via beam_set_constraint(action=\"add\", ...) right after beam_init and before the first survey_round, per the workflow's Step 0 item 3."
+    forbid_note="Run-level forbid list: ${forbid_resolved}. Register it via beam_set_constraint(action=\"add\", ..., forbid_structures_json='[${forbid_resolved}]') right after beam_init and before the first survey_round, per the workflow's Step 0 item 3."
 else
-    forbid_note="Run-level forbid list: (unset — the non-expert default [\"companion\"]). Register the default via beam_set_constraint(action=\"add\", ..., forbid_structures_json='[\"companion\"]') right after beam_init and before the first survey_round, per the workflow's Step 0 item 3."
+    forbid_note="Run-level companion policy: (unset — the non-expert default OUTER-ONLY). Register it via beam_set_constraint(action=\"add\", text=\"run-level companion policy (non-expert run): outer-only\", restrict_structures_json='{\"companion\": \"outer-only\"}') right after beam_init and before the first survey_round, per the workflow's Step 0 item 3."
 fi
 
 # Join the non-empty fragments with newlines.
@@ -379,9 +383,9 @@ else
     echo "  Beam width: engine default 5"
 fi
 if [ -n "$forbid_resolved" ]; then
-    echo "  Forbid structures: $forbid_resolved (registered via beam_set_constraint)"
+    echo "  Companion policy: forbid $forbid_resolved (registered via beam_set_constraint)"
 else
-    echo "  Forbid structures: default [companion] (non-expert default)"
+    echo "  Companion policy: outer-only guard (non-expert default, registered via beam_set_constraint)"
 fi
 [ -n "$prompt_extra_file" ] && echo "  Extra instructions file: $prompt_extra_file"
 [ -n "$settings_file" ]     && echo "  Claude settings file: $settings_file"

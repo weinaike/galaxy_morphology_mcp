@@ -36,6 +36,7 @@ accepted.
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 from typing import Any
@@ -261,6 +262,21 @@ class MbTranscriber:
             for lbl, nb in self.doc.nuclei.items()]
         self.main_galaxy = next(iter(self.doc.galaxies), None)
         self.declared: set[tuple[str, str]] = set()
+        # SED parameter rows cloned into every NEW component: the parent's
+        # (round 1: the ROOT's obj0) rows win verbatim — the astronomer's
+        # authored parameterization (custom f_cont bin count / age-bin edges
+        # / bounds, e.g. KILOGAS_110's 7-bin Pa9) survives the whole run,
+        # same philosophy as the single-band sky-verbatim directive. The
+        # constant SED_TEMPLATE is a PER-ROW fallback only (a root lacking
+        # e.g. Pa33-36 still gets the zezhong dust rows — read_config_file
+        # consumes them unconditionally). Rows propagate parent->child every
+        # round, so this equals root-inheritance for lyrics we write.
+        self.sed_template: dict[int, Any] = dict(SED_TEMPLATE)
+        if self.doc.components:
+            src = self.doc.components[0]
+            for idx in SED_TEMPLATE:
+                if idx in src.rows:
+                    self.sed_template[idx] = copy.deepcopy(src.value(idx))
         # warm-start source override for RENAMED components (the implicit
         # singlesersic->disk conversion: the renamed disk backfills the
         # parent's singlesersic_* fitted values, not disk_* which don't
@@ -368,7 +384,7 @@ class MbTranscriber:
             chained = (len(central) >= 2
                        and name in CENTRAL_STRUCTURES and name != "disk")
             rows = self._new_structural_rows(name, c, chained)
-            rows.update(dict(SED_TEMPLATE))
+            rows.update(copy.deepcopy(self.sed_template))
             if ptype == "sersic_f":
                 _re0 = rows[5][0] if isinstance(rows.get(5), list) else None
                 rows.update(self._fourier_rows(c, _re0))
@@ -417,7 +433,7 @@ class MbTranscriber:
             central_n += 1
         chained = central_n >= 2 and name != "disk"
         rows = self._new_structural_rows(name, p, chained)
-        rows.update(dict(SED_TEMPLATE))
+        rows.update(copy.deepcopy(self.sed_template))
         if (p.get("component_type") or "sersic") == "sersic_f":
             _re0 = rows[5][0] if isinstance(rows.get(5), list) else None
             rows.update(self._fourier_rows(p, _re0))

@@ -9,7 +9,9 @@ e.g. iter4's bulge Re carries iter3's INPUT 0.3144, not its fitted 0.131;
 our clean-increment contract deliberately differs there).
 """
 
+import ast
 import os
+import re
 import shutil
 
 import pytest
@@ -227,6 +229,100 @@ def test_failure_paths(tmp_path, test_data_dir):
     assert r["status"] == "failure" and "unknown target" in r["error"]
     # clean outputs never written on failure
     assert not os.path.exists(out)
+
+
+# ------------------------------------------------------- SED row inheritance
+_ROOT_7BIN_P9 = ("Pa9) [[-3.1487419605255127, -5, 0, 0.1, 0], "
+                 "[-2.776801347732544, -5, 0, 0.1, 0], "
+                 "[-2.2062504291534424, -5, 0, 0.1, 0], "
+                 "[-1.5494564771652222, -5, 0, 0.1, 0], "
+                 "[-0.785735011100769, -5, 0, 0.1, 0], "
+                 "[-0.11024409532546997, -5, 0, 0.1, 0], "
+                 "[-1.627325177192688, -5, 0, 0.1, 0]]")
+_ROOT_8EDGE_P10 = ("Pa10) [0.0, 0.03, 0.1, 0.33067, 1.09341, 3.61555, "
+                   "11.95544, 13.28383]")
+
+
+def _root_variant(tmp_path, test_data_dir, *, seven_bin=False, drop_33_36=False):
+    """mb_root.lyric with optionally custom SED rows / dropped Pa33-36."""
+    text = (test_data_dir / "mb" / "mb_root.lyric").read_text()
+    if seven_bin:
+        text = re.sub(r"^Pa9\).*$", _ROOT_7BIN_P9, text, flags=re.M)
+        text = re.sub(r"^Pa10\).*$", _ROOT_8EDGE_P10, text, flags=re.M)
+    if drop_33_36:
+        text = re.sub(r"^Pa3[3-6]\).*$", "", text, flags=re.M)
+    p = tmp_path / "root_variant.lyric"
+    p.write_text(text)
+    return str(p)
+
+
+_SKELETON = [{"op": "skeleton", "components": [
+    {"structure_name": "disk", "component_type": "sersic",
+     "re_px": 22.85, "q": 0.49, "pa_sky_deg": -54.0,
+     "dx_px": 0.0, "dy_px": 0.0, "panel_band": "decam_g"},
+    {"structure_name": "bulge", "component_type": "sersic",
+     "re_px": 3.0, "q": 0.85, "pa_sky_deg": -54.0,
+     "dx_px": 0.0, "dy_px": 0.0, "panel_band": "decam_g"}]}]
+
+
+def test_skeleton_inherits_root_sed_rows(tmp_path, test_data_dir):
+    """A root with a custom 7-bin Pa9 / 8-edge Pa10 parameterization: every
+    component of the transcribed child carries those rows verbatim (the
+    astronomer's SED grid is never swapped for the 5-bin canonical
+    template)."""
+    p = _root_variant(tmp_path, test_data_dir, seven_bin=True)
+    _, doc, _ = _t(tmp_path, "_iter1.lyric", p, None, _SKELETON)
+    expected_p9 = ast.literal_eval(_ROOT_7BIN_P9.split(") ", 1)[1])
+    expected_p10 = ast.literal_eval(_ROOT_8EDGE_P10.split(") ", 1)[1])
+    assert len(doc.components) == 2
+    for c in doc.components:
+        assert c.value(9) == expected_p9
+        assert c.value(10) == expected_p10
+    assert doc.strict_invariant_errors() == []
+
+
+def test_sed_rows_propagate_to_add_rounds(tmp_path, test_data_dir):
+    """Round 2 keeps the root parameterization: an add() on a child whose
+    components carry the 7-bin grid gives the NEW component the same grid
+    (parent-inheritance self-propagation)."""
+    root = _root_variant(tmp_path, test_data_dir, seven_bin=True)
+    r1, _, iter1 = _t(tmp_path, "_iter1.lyric", root, None, _SKELETON)
+    assert r1["status"] == "success"
+    _, doc2, _ = _t(tmp_path, "_iter2.lyric", iter1, None, [
+        {"op": "add", "structure_name": "lens", "component_type": "sersic",
+         "re_px": 9.0, "q": 0.7, "pa_sky_deg": -54.0,
+         "dx_px": 0.0, "dy_px": 0.0, "panel_band": "decam_g"}])
+    expected_p9 = ast.literal_eval(_ROOT_7BIN_P9.split(") ", 1)[1])
+    expected_p10 = ast.literal_eval(_ROOT_8EDGE_P10.split(") ", 1)[1])
+    for c in doc2.components:
+        assert c.value(9) == expected_p9
+        assert c.value(10) == expected_p10
+
+
+def test_root_sed_partial_fallback(tmp_path, test_data_dir):
+    """A root carrying the custom Pa9 but NO Pa33-36: the custom row wins,
+    the missing rows still come from the constant template (read_config_file
+    consumes Pa33-36 unconditionally)."""
+    from beam_mb.transcribe_mb import SED_TEMPLATE
+    p = _root_variant(tmp_path, test_data_dir, seven_bin=True, drop_33_36=True)
+    _, doc, _ = _t(tmp_path, "_iter1.lyric", p, None, _SKELETON)
+    expected_p9 = ast.literal_eval(_ROOT_7BIN_P9.split(") ", 1)[1])
+    for c in doc.components:
+        assert c.value(9) == expected_p9
+        for idx in (33, 34, 35, 36):
+            assert c.value(idx) == SED_TEMPLATE[idx]
+
+
+def test_template_shaped_root_unchanged(tmp_path, test_data_dir):
+    """Regression: with the corpus-standard root (template-shaped SED rows)
+    the output is identical to the historical template-clone behavior."""
+    from beam_mb.transcribe_mb import SED_TEMPLATE
+    _, doc, _ = _t(tmp_path, "_iter1.lyric",
+                   str(test_data_dir / "mb" / "mb_root.lyric"), None,
+                   _SKELETON)
+    for c in doc.components:
+        for idx in SED_TEMPLATE:
+            assert c.value(idx) == SED_TEMPLATE[idx]
 
 
 def test_output_passes_check_lyric_file(tmp_path, test_data_dir):

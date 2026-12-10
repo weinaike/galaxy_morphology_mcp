@@ -468,17 +468,18 @@ def ImageFitting(
 
 ImageSEDFitting = ImageFitting
 
-# Define required parameters in a centralized set for easy maintenance
-REQUIRED_PARAMETERS = {
-    "{profile_name}_f_cont_bin1",
-    "{profile_name}_f_cont_bin2",
-    "{profile_name}_f_cont_bin3",
-    "{profile_name}_f_cont_bin4",
-    "{profile_name}_f_cont_bin5",
-    "{profile_name}_Av_value",
-    "logM_{profile_name}",
-    "{profile_name}_Z_value",
-}
+# Required gssummary parameters, built per profile. The f_cont bin count N
+# is NOT fixed at 5: it follows the lyric's own Px9 row (the root-authored
+# parameterization is inherited verbatim by the transcriber, so a 7-bin
+# corpus yields f_cont_bin1..7 here).
+def required_parameters(profile_name: str, n_bins: int) -> set:
+    params = {f"{profile_name}_f_cont_bin{i}" for i in range(1, n_bins + 1)}
+    params |= {
+        f"{profile_name}_Av_value",
+        f"logM_{profile_name}",
+        f"{profile_name}_Z_value",
+    }
+    return params
 
 # Precompile regex patterns for better performance (compile once).
 # Whitespace handling: lists may contain spaces after commas (e.g.
@@ -487,40 +488,40 @@ REQUIRED_PARAMETERS = {
 # a single group (the ",min,max,step," run including all internal whitespace).
 # Only the init value (group 2 / even groups) and the vary flag (last value per
 # bin) are replaced; everything else is re-emitted untouched.
+def _px9_pattern(label: str, n_bins: int) -> str:
+    """Build the Px9 row regex for an arbitrary number of f_cont bins.
+
+    Group layout mirrors the historical 5-bin pattern exactly: group 1 is
+    the ``Px9) [[`` head; per bin, an init group, a separator group (the
+    ``,min,max,step,`` run incl. all internal whitespace) and a vary-flag
+    group; bins are joined by a ``], [`` separator group; the last bin is
+    closed by the ``]]`` tail group. For n_bins=5 the emitted string is
+    identical to the former hardcoded PATTERNS['Px9'] entry.
+    """
+    head = rf"(P{label}9\)\s*\[\[)"
+    tup = (r"(-?\d+\.?\d*)"
+           r"(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)"
+           r"(-?\d+\.?\d*)")
+    sep = r"(\]\s*,\s*\[)"
+    tail = r"(\]\])"
+    return head + sep.join([tup] * n_bins) + tail
+
 PATTERNS = {
-    "Px9": \
-        r"(P{label}9\)\s*\[\[)"
-        r"(-?\d+\.?\d*)"
-        r"(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)"
-        r"(-?\d+\.?\d*)"
-        r"(\]\s*,\s*\[)"
-        r"(-?\d+\.?\d*)"
-        r"(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)"
-        r"(-?\d+\.?\d*)"
-        r"(\]\s*,\s*\[)"
-        r"(-?\d+\.?\d*)"
-        r"(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)"
-        r"(-?\d+\.?\d*)"
-        r"(\]\s*,\s*\[)"
-        r"(-?\d+\.?\d*)"
-        r"(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)"
-        r"(-?\d+\.?\d*)"
-        r"(\]\s*,\s*\[)"
-        r"(-?\d+\.?\d*)"
-        r"(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)"
-        r"(-?\d+\.?\d*)"
-        r"(\]\])",
     "Px11": r"(P{label}11\)\s*\[\[)(-?\d+\.?\d*)(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)(-?\d+\.?\d*)(\]\])",
     "Px12": r"(P{label}12\)\s*\[\[)(-?\d+\.?\d*)(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)(-?\d+\.?\d*)(\]\])",
     "Px14": r"(P{label}14\)\s*\[)(-?\d+\.?\d*)(,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*-?\d+\.?\d*,\s*)(-?\d+\.?\d*)(\])",
 }
 
 
-def parse_gssummary(gssummary_file: str, profile_name: str) -> dict:
+def parse_gssummary(gssummary_file: str, profile_name: str, n_bins: int = 5) -> dict:
     """Parse gssummary file or raw text content and extract required parameters.
 
     Args:
         gssummary_file: Path to the .gssummary file OR raw text content.
+        profile_name: Component/profile name the keys are prefixed with.
+        n_bins: Number of f_cont bins the lyric declared (GalfitS writes
+            ``f_cont_bin1..binN`` per declared bin; the count follows the
+            lyric's own Px9 row, not a fixed 5).
 
     Returns:
         Dictionary containing parsed parameter key-value pairs.
@@ -529,6 +530,7 @@ def parse_gssummary(gssummary_file: str, profile_name: str) -> dict:
         ValueError: If required parameters are missing or values are invalid numbers.
     """
     results = {}
+    required = required_parameters(profile_name, n_bins)
 
     # Read content from file or use input directly as text
     if os.path.isfile(gssummary_file):
@@ -549,15 +551,14 @@ def parse_gssummary(gssummary_file: str, profile_name: str) -> dict:
             continue
 
         pname, best_value = parts[0], parts[1]
-        required_parameters = set([p.format(profile_name=profile_name) for p in REQUIRED_PARAMETERS]) 
-        if pname in required_parameters:
+        if pname in required:
             try:
                 results[pname] = float(best_value)
             except (ValueError, TypeError):
                 raise ValueError(f"Invalid numeric value for parameter {pname}: {best_value}")
 
     # Check for missing required parameters
-    missing_params = required_parameters - results.keys()
+    missing_params = required - results.keys()
     if missing_params:
         raise ValueError(f"Missing required parameters in gssummary: {sorted(missing_params)}")
 
@@ -575,31 +576,49 @@ def search_profile_label_by_name(text: str, profile_name: str):
     label = label_match.group(1)  
     return label
 
+def _count_f_cont_bins(lyric_text: str, label: str) -> int:
+    """Number of f_cont 5-tuples in the ``P{label}9`` row of a lyric text.
+
+    The lyric is the authoritative parameterization (the mock generator
+    copies the row verbatim, so the gssummary's bin count matches it).
+    Falls back to the historical default of 5 when the row is missing or
+    unparseable.
+    """
+    m = re.search(rf"^P{re.escape(label)}9\)\s*(\[.*\])\s*$",
+                  lyric_text, re.MULTILINE)
+    if m:
+        try:
+            row = ast.literal_eval(m.group(1))
+            if isinstance(row, list) and row:
+                return len(row)
+        except (ValueError, SyntaxError):
+            pass
+    return 5
+
 def replace_Px9(label: str, text: str, values: list) -> str:
-    """Replace 5 values in the Px9 pattern block.
+    """Replace the init values in the Px9 pattern block (arbitrary N bins).
+
+    Group layout (see _px9_pattern): group 1 = head; per bin i (1-based),
+    init = group 4*i - 2, separator = group 4*i - 1, vary = group 4*i;
+    the join after bin i (i < N) and the ``]]`` tail (i = N) are both
+    group 4*i + 1. Only the init values are replaced (from ``values``) and
+    every vary flag is forced to 1; the ``,min,max,step,`` separators are
+    re-emitted verbatim (whitespace preserved).
 
     Args:
         text: Original lyric file content.
-        values: List of 5 float values to replace in order.
+        values: List of N float values (N = the row's f_cont bin count).
 
     Returns:
         Modified text with updated Px9 values.
     """
-    v1, v2, v3, v4, v5 = values
-    replacement = (
-        r"\g<1>"
-        f"{v1}\g<3>1"
-        r"\g<5>"
-        f"{v2}\g<7>1"
-        r"\g<9>"
-        f"{v3}\g<11>1"
-        r"\g<13>"
-        f"{v4}\g<15>1"
-        r"\g<17>"
-        f"{v5}\g<19>1"
-        r"\g<21>"
-    )
-    return re.compile(PATTERNS["Px9"].format(label=label)).sub(replacement, text)
+    n = len(values)
+    parts = [r"\g<1>"]
+    for i, v in enumerate(values, start=1):
+        parts.append(f"{v}\\g<{4 * i - 1}>1")
+        parts.append(rf"\g<{4 * i + 1}>")
+    replacement = "".join(parts)
+    return re.compile(_px9_pattern(label, n)).sub(replacement, text)
 
 
 def replace_single_value(pattern_key: str, label: str, text: str, value: float) -> str:
@@ -668,14 +687,21 @@ def update_lyric_with_gssummaries(
             mock_root = str(mock_root)
         mock_root = mock_root + "/" if not mock_root.endswith("/") else mock_root
 
-        gssummary_files = glob.glob(f"{mock_root}**/*.gssummary", recursive=True)    
+        gssummary_files = glob.glob(f"{mock_root}**/*.gssummary", recursive=True)
         for gssummary_file in gssummary_files:
             profile_name = Path(os.path.basename(gssummary_file)).stem
             label = search_profile_label_by_name(lyric_content, profile_name)
-            summary_data = parse_gssummary(gssummary_file, profile_name)
+            # N = the f_cont bin count declared by THIS component's Px9 row
+            # (the lyric is the authoritative parameterization — a root with
+            # a custom 7-bin grid stays 7-bin; Px10, the age-bin edges, is
+            # never rewritten by the back-fill, it passes through verbatim).
+            n_bins = _count_f_cont_bins(lyric_content, label)
+            summary_data = parse_gssummary(gssummary_file, profile_name,
+                                           n_bins=n_bins)
 
             # Apply all value replacements
-            bin_values = [summary_data[f"{profile_name}_f_cont_bin{i}"] for i in range(1, 6)]
+            bin_values = [summary_data[f"{profile_name}_f_cont_bin{i}"]
+                          for i in range(1, n_bins + 1)]
             lyric_content = replace_Px9(label, lyric_content, bin_values)
             lyric_content = replace_single_value("Px12", label, lyric_content, summary_data[f"{profile_name}_Av_value"])
             lyric_content = replace_single_value("Px14", label, lyric_content, summary_data[f"logM_{profile_name}"])
